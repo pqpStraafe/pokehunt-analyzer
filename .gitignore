@@ -1,0 +1,7 @@
+node_modules/
+dist/
+dist-extension/
+dist-site/
+tsconfig.tsbuildinfo
+*.log
+.DS_Store

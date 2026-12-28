@@ -1,0 +1,487 @@
+export type PokemonTier = "S" | "A" | "B" | "C" | "D";
+
+export type PassiveKey =
+  | "drena"
+  | "forca"
+  | "duro"
+  | "efeito"
+  | "critico"
+  | "veloz"
+  | "xp"
+  | "regen"
+  | "esquiva"
+  | "cura"
+  | "fantasma"
+  | "doce"
+  | "anda";
+
+export interface EvolutionRule {
+  to: string;
+  level?: number;
+  original?: string;
+  item?: string;
+}
+
+export interface SpeciesData {
+  id: string;
+  dex: number;
+  name: string;
+  types: string[];
+  hp: number;
+  atk: number;
+  def: number;
+  spa: number;
+  spd: number;
+  spe: number;
+  catchRate: number;
+  expYield: number;
+  growth: string;
+  evolves: EvolutionRule[];
+  from: string | null;
+  passive: { k: PassiveKey; v: number } | null;
+  learnset: [number, string][];
+}
+
+export interface MoveData {
+  id: string;
+  en: string;
+  type: string;
+  power: number;
+  acc: number;
+  targets: number; // 1, 3, or 8
+  cdSec: number;
+  isPhysical: boolean;
+  highCrit: boolean;
+}
+
+export interface HuntSpawn {
+  sp: string;
+  weight: number;
+}
+
+export interface HuntData {
+  id: string;
+  name: string;
+  nameEn: string;
+  calcLv: number;
+  listLv: number;
+  order: number;
+  mood: string | null;
+  base: string | null;
+  juntos: [number, number];
+  nvOffset: number;
+  wildHpMult: number;
+  wildDmgMult: number;
+  spawns: HuntSpawn[];
+  bench: {
+    risk: [number, number, number];
+    xp: [number, number, number];
+    kills: [number, number, number];
+  } | null;
+}
+
+export interface ComboDef {
+  id: string;
+  name: string;
+  pct: number;
+  need: [string, number][];
+  distinct: boolean;
+}
+
+export interface TrainerTreeNode {
+  id: string;
+  ramo: string;
+  ef: string;
+  niveis: number;
+  custo: number;
+  passo: number;
+  pede: string[];
+}
+
+export interface MoveCondition {
+  se: "alvos" | "vida" | "alvo";
+  op: "<" | "<=" | "=" | ">=" | ">";
+  v: number;
+}
+
+export interface MoveRule {
+  id: string;
+  off?: boolean;
+  se?: MoveCondition[];
+}
+
+export type PotionId = "free" | "potion" | "super" | "hyper" | "max" | "revive";
+
+export interface PotionCond {
+  t: "vida" | "vivos" | "poke" | "nunca";
+  v?: number;
+  op?: "le" | "ge";
+  sps?: string[];
+}
+
+export interface PotionRule {
+  pocao: PotionId;
+  on: boolean;
+  ou: PotionCond[][];
+}
+
+export interface EqCondition {
+  se: "vida" | "alvo" | "tela";
+  op: "<" | "<=" | "=" | ">=" | ">";
+  v: number;
+}
+
+export interface EqRule {
+  uid: number;
+  off?: true;
+  tipos?: string[];
+  perto?: string[];
+  se?: EqCondition[];
+}
+
+export interface PokeMon {
+  uid: number;
+  sp: string;
+  lv: number;
+  xp?: number;
+  hp?: number;
+  ball?: string;
+  sh?: boolean; // shiny
+  rf?: number; // refine
+  fu?: number; // fusion level
+  iv?: [number, number, number, number, number, number]; // [hp,atk,def,spa,spd,spe] 0..31
+  tb?: number; // tiebreaker 0..65535
+  tr?: PokemonTier; // locked legacy tier from PokéHunt server wire format
+  tier?: PokemonTier; // optional explicit override for manual/demo
+  nk?: string; // nickname
+  fv?: boolean; // favorite
+  ms?: string | boolean; // seasonal skin
+  sk?: string; // custom skin
+  gb?: string[]; // learned moves
+  gk?: string[]; // extra/rerolled moves
+  og?: string[]; // move order
+  gr?: MoveRule[]; // move priority rules
+}
+
+export interface TrainerTreeState {
+  n: Record<string, number>;
+  d?: string[];
+  v?: number;
+}
+
+export interface BestiaryState {
+  p: Record<string, number>; // species -> total catches/progress
+  c: Record<string, number>; // species -> claimed rank (0..40)
+}
+
+export interface DayCareEgg {
+  sp: string;
+  teto: PokemonTier;
+  frag: number;
+  desde: number;
+  ate: number;
+}
+
+export interface DayCareState {
+  ovos?: { lenta?: DayCareEgg; rapida?: DayCareEgg; loja?: DayCareEgg };
+  compradas?: number;
+  frag: number;
+  chocados?: number;
+}
+
+export interface LiveSessionStats {
+  huntName?: string;
+  elapsedMs: number;
+  trainerXpPerHour: number;
+  isTrainerXp?: boolean;
+  profitPerHour: number;
+  kills: number;
+  killsPerHour: number;
+  faints: number;
+  caught: number;
+  throws: number;
+  shiny: number;
+}
+
+export interface LiveLevelUpInfo {
+  fromLv: number;
+  toLv: number;
+  evolvedFrom?: string;
+  evolvedTo?: string;
+  at: number;
+}
+
+export interface PlayerState {
+  source: "demo" | "live" | "import";
+  trainerName: string;
+  trainerLevel: number;
+  trainerXp?: number;
+  trainerXpNeeded?: number;
+  trainerXpPct?: number;
+  currentHuntId: string | null;
+  activeUid: number | null;
+  party: PokeMon[];
+  box: PokeMon[];
+  trainerTree: TrainerTreeState;
+  bestiary: Record<string, number>; // legacy/progress map species -> catches
+  bestiaryClaimed: Record<string, number>; // species -> claimed rank
+  gold: number;
+  rareCandies: number;
+  premium: boolean;
+  xpScrollActive: boolean;
+  premiumBonusPercent?: number;
+  scrollBonusPercent?: number;
+  guildBonusPercent?: number;
+  levelBonusPercent?: number;
+  bestiaryBonusPercent?: number;
+  hudXpBonusPercent?: number;
+  xphTabelaRatio?: number | null;
+  badges: number;
+  badgeIds: string[];
+  beatenChallengers: string[];
+  dayCare?: DayCareState;
+  eqRules?: EqRule[];
+  potions?: PotionRule[];
+  liveSession?: LiveSessionStats | null;
+  dsWeek?: string | number;
+  dsBest?: number;
+  listedUids?: number[];
+  offlineHuntId?: string | null;
+  updatedAt: number;
+}
+
+export interface ComboActive {
+  id: string;
+  name: string;
+  pct: number;
+}
+
+export interface TeamSynergySummary {
+  combos: ComboActive[];
+  comboPct: number; // 0..15
+  typeMoveBonuses: Record<string, number>; // type -> 0.05 | 0.10 | 0.15
+  typePerks: Record<string, number>; // stat -> fraction (0..0.15, regen 0..0.30)
+  benchPassives: Record<string, number>; // stat -> fraction (0..0.10)
+  leadPassive: { k: PassiveKey; v: number } | null;
+  totalDamageBonus: number;
+  totalCritBonus: number;
+  totalSpeedBonus: number;
+  totalDefenseBonus: number;
+  totalDrainBonus: number;
+  totalXpBonus: number;
+  totalRegenBonus: number;
+  totalDodgeBonus: number;
+  totalEffectBonus: number;
+  totalCandyBonus: number;
+}
+
+export type BenchPolicy = "high_level" | "max_xp";
+
+export interface BenchContribution {
+  mon: PokeMon;
+  species: SpeciesData;
+  tier: PokemonTier;
+  force: number;
+  upliftPct: number;
+  reasons: string[];
+  reasonText: string;
+  isLowLevel: boolean;
+  upgradeHint: string | null;
+}
+
+export interface MoveRecommendation {
+  move: MoveData;
+  avgDamagePerHit: number;
+  avgTargetsHit: number;
+  effectiveDps: number;
+  typeMult: number;
+  isStab: boolean;
+  suggestedRule: MoveRule;
+  conditionLabel: string;
+  priority: number;
+}
+
+export type RiskLevel = "baixo" | "médio" | "alto";
+
+export interface HuntForecast {
+  isBestNow: boolean;
+  bestNowHuntId: string;
+  bestNowHuntName: string;
+  bestNowLeadName: string;
+  pctBehindBest: number;
+  bestFromLevel: number | null;
+  bestUntilLevel: number | null;
+  xpDropStartLevel: number;
+  xpZeroLevel: number;
+  summaryHeadline: string;
+  summaryDetail: string;
+}
+
+export interface HuntAnalysis {
+  hunt: HuntData;
+  lead: PokeMon;
+  leadSpecies: SpeciesData;
+  leadTier: PokemonTier;
+  leadForce: number;
+  teamForce: number;
+  bench: BenchContribution[];
+  soloXpPerHour: number;
+  benchTotalUpliftPct: number;
+  trainerXpPerHour: number;
+  rawXpPerHour: number;
+  pokemonXpPerHour: number;
+  leadIsCapped: boolean;
+  leadLevelsPerHour: number;
+  leadCapHeadline: string;
+  leadCapSubtext: string;
+  killsPerHour: number;
+  secPerKill: number;
+  walkSecPerKill: number;
+  fightSecPerKill: number;
+  risk: RiskLevel;
+  riskScore: number;
+  wildLevelRange: [number, number];
+  levelDelta: number;
+  synergy: TeamSynergySummary;
+  moveRecommendations: MoveRecommendation[];
+  movesOutOfSync: boolean;
+  weaknessSummary: {
+    weakTypes: string[];
+    leadBestMult: number;
+    leadBestMoveType: string;
+    leadIncomingMult: number;
+    isSuperEffective: boolean;
+    isPartialSuperEffective: boolean;
+  };
+  forecast: HuntForecast;
+  teamDiff: {
+    entering: PokeMon[];
+    leaving: PokeMon[];
+    sameTeam: boolean;
+    sameLead: boolean;
+    sameHunt: boolean;
+  };
+}
+
+export interface PokemonEvaluation {
+  mon: PokeMon;
+  species: SpeciesData;
+  tier: PokemonTier;
+  ivPct: number;
+  effectiveIvPct: number;
+  ivVerdict: "elite" | "bom" | "mediano" | "fraco";
+  combinedMult: number;
+  huntHp: number;
+  huntAtk: number;
+  intervalMs: number;
+  mitigation: number;
+  baseDps: number;
+  ehp: number;
+  powerScore: number;
+  benchScore: number;
+  inParty: boolean;
+  isActive: boolean;
+  bestHuntId: string | null;
+  bestHuntName: string | null;
+  bestHuntXpPerHour: number;
+  canEvolveTo: { species: SpeciesData; ready: boolean; reqLevel?: number; needsToken?: boolean } | null;
+  fusionDuplicates: PokeMon[];
+  maxFusion: number;
+  roles: string[];
+}
+
+export type AdvicePriority = "alta" | "média" | "dica";
+export type AdviceCategory =
+  | "hunt"
+  | "fusao"
+  | "evolucao"
+  | "combo"
+  | "nivel"
+  | "bestiario"
+  | "arvore"
+  | "golpes"
+  | "economia"
+  | "ginasio";
+
+export interface ActionableAdvice {
+  id: string;
+  category: AdviceCategory;
+  priority: AdvicePriority;
+  title: string;
+  description: string;
+  impactBadge: string;
+  targetHuntId?: string;
+  targetMonUid?: number;
+  actionPayload?: {
+    kind:
+      | "equip-hunt"
+      | "equip-team"
+      | "apply-moves"
+      | "apply-potions"
+      | "execute-upgrade"
+      | "evolve-mon"
+      | "fuse-mon"
+      | "open-hunt"
+      | "open-pokemon"
+      | "open-progress";
+    huntId?: string;
+    monUid?: number;
+    toSpeciesId?: string;
+    copyUid?: number;
+    upgradeStep?: HyperXpStep;
+  };
+}
+
+export type OptimizeGoal = "trainer_xp" | "pokemon_xp" | "kills" | "safe";
+
+export type HyperUpgradeKind = "carry_candy" | "bench_evolve" | "fusion_power" | "overlevel_hunt" | "missing_xp_mon";
+
+export interface HyperXpStep {
+  id: string;
+  kind: HyperUpgradeKind;
+  title: string;
+  subtitle: string;
+  mon?: PokeMon;
+  fromSpeciesId?: string;
+  toSpeciesId?: string;
+  targetLv?: number;
+  evolveChain?: string[];
+  fodderUid?: number | null;
+  candiesNeeded: number;
+  candiesOwned: number;
+  goldCostToBuyCandies: number;
+  needsToken?: boolean;
+  needsStone?: boolean;
+  recommendedTeamUids?: number[];
+  recommendedLeadUid?: number;
+  targetHuntId: string;
+  targetHuntName: string;
+  beforeXpPerHour: number;
+  afterXpPerHour: number;
+  gainXpPerHour: number;
+  gainPct: number;
+  roiPerCandy: number;
+  steps: string[];
+}
+
+export interface HyperXpPlan {
+  currentBestXpPerHour: number;
+  projectedMaxXpPerHour: number;
+  totalGainPct: number;
+  bestOverlevelHunt: {
+    huntId: string;
+    huntName: string;
+    huntLv: number;
+    bonusXpPct: number;
+    leadName: string;
+    xpPerHour: number;
+    risk: RiskLevel;
+  } | null;
+  topUpgrades: HyperXpStep[];
+  missingXpTargets: {
+    speciesId: string;
+    name: string;
+    why: string;
+    estimatedGainPct: number;
+  }[];
+}

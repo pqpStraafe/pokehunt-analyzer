@@ -1,0 +1,26 @@
+{
+  "manifest_version": 3,
+  "name": "PokéHunt Analyzer",
+  "version": "3.0.0",
+  "description": "Analisador ao vivo v3 para PokéHunt (pokehunt.com.br): melhor caçada, time otimizado, Leaderboard ao vivo, Tier List Kanto, cotação do PC no Mercado e Eventos.",
+  "content_scripts": [
+    {
+      "matches": ["https://pokehunt.com.br/*"],
+      "js": ["bridge.js"],
+      "world": "MAIN",
+      "run_at": "document_start"
+    },
+    {
+      "matches": ["https://pokehunt.com.br/*"],
+      "js": ["content.js"],
+      "world": "ISOLATED",
+      "run_at": "document_idle"
+    }
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": ["app/*"],
+      "matches": ["https://pokehunt.com.br/*"]
+    }
+  ]
+}

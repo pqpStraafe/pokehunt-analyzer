@@ -1,0 +1,12 @@
+{
+  "repo": "pqpStraafe/pokehunt-analyzer",
+  "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
+  "minBridgeVersion": "3.1.0",
+  "changelog": [
+    "Níveis dos Pokémon, barra de XP e evoluções atualizando em tempo real na caçada",
+    "Calibração de XP/h ajustada com benchmarks reais (~4,7% de erro médio)",
+    "Equipamento automático por fraqueza da fase (2×) e auditor/corretor de Poções em 1 clique",
+    "Aba Meta & Ranking ao vivo, avaliação da Box no Mercado e calendário de eventos",
+    "Instalação em 1 clique via Tampermonkey com atualizações automáticas + pacote .zip da Extensão"
+  ]
+}
