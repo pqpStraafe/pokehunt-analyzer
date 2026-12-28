@@ -1310,11 +1310,16 @@ export function analyzeSingleHunt(
   player: PlayerState,
   goal: OptimizeGoal,
   benchPolicy: BenchPolicy,
-  existingAnalyses?: HuntAnalysis[]
+  existingAnalyses?: HuntAnalysis[],
+  forcedLeadUid?: number | null
 ): HuntAnalysis | null {
   const allPokemon = [...player.party, ...player.box];
   if (allPokemon.length === 0) return null;
-  const leads = selectDiverseCandidateLeads(allPokemon, hunt, player.trainerLevel);
+  const forcedMon =
+    forcedLeadUid != null ? allPokemon.find((m) => m.uid === forcedLeadUid) ?? null : null;
+  const leads = forcedMon
+    ? [forcedMon]
+    : selectDiverseCandidateLeads(allPokemon, hunt, player.trainerLevel);
   const tree = calcTrainerTreeBonuses(player.trainerTree);
 
   let bestLead = leads[0] ?? allPokemon[0];
@@ -1401,21 +1406,27 @@ export function analyzeAllHunts(
   player: PlayerState,
   goal: OptimizeGoal = "trainer_xp",
   includeAllHunts = false,
-  benchPolicy: BenchPolicy = "high_level"
+  benchPolicy: BenchPolicy = "high_level",
+  forcedLeadUid?: number | null
 ): HuntAnalysis[] {
   const allPokemon = [...player.party, ...player.box];
   if (allPokemon.length === 0) return [];
 
   const tree = calcTrainerTreeBonuses(player.trainerTree);
-  const candidateLeads = selectDiverseCandidateLeads(allPokemon, undefined, player.trainerLevel);
+  const forcedMon =
+    forcedLeadUid != null ? allPokemon.find((m) => m.uid === forcedLeadUid) ?? null : null;
+  const candidateLeads = forcedMon
+    ? [forcedMon]
+    : selectDiverseCandidateLeads(allPokemon, undefined, player.trainerLevel);
 
   const effLv = Math.min(100, player.trainerLevel);
+  const monEffLv = forcedMon ? effectiveLevelOf(forcedMon, player.trainerLevel) : effLv;
+  const minHuntLv = Math.max(1, Math.min(effLv, monEffLv) - 19);
+  const maxHuntLv = Math.max(effLv, monEffLv) + 12;
   const targetHunts = includeAllHunts
     ? DB.hunts
     : DB.hunts.filter(
-        (h) =>
-          h.calcLv >= Math.max(1, effLv - 19) &&
-          h.calcLv <= effLv + 12
+        (h) => h.calcLv >= minHuntLv && h.calcLv <= maxHuntLv
       );
 
   // Pass 1: Fast solo scoring to pick top 2 leads per hunt

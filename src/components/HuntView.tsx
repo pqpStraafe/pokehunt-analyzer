@@ -9,12 +9,14 @@ import {
   Clock,
   Flame,
   HeartPulse,
+  Lock,
   Moon,
   Repeat,
   Search,
   ShieldCheck,
   Sparkles,
   Swords,
+  Unlock,
   Zap,
 } from "lucide-react";
 import { evaluateBalls } from "../engine/ballAdvisor";
@@ -22,6 +24,7 @@ import {
   HUNT_MAP,
   SPECIES_MAP,
   TYPE_PT,
+  calcPokehuntForce,
   effectiveLevelOf,
   formatMonLabel,
   getSpriteUrl,
@@ -51,11 +54,14 @@ import { TypeWatermark } from "./TypeWatermark";
 interface Props {
   player: PlayerState;
   analyses: HuntAnalysis[];
+  autoBestAnalysis?: HuntAnalysis | null;
   activeAnalysis: HuntAnalysis | null;
   hyperPlan: HyperXpPlan;
   recentLevelUps?: Record<number, LiveLevelUpInfo>;
   docked?: boolean;
   sessionHistory?: { at: number; xph: number }[];
+  pinnedLeadUid?: number | null;
+  onPinLead?: (uid: number | null) => void;
   onSelectHunt: (huntId: string) => void;
   goal: OptimizeGoal;
   onGoalChange: (goal: OptimizeGoal) => void;
@@ -138,11 +144,14 @@ const MiniSparkline: React.FC<{ points: { at: number; xph: number }[] }> = ({ po
 export const HuntView: React.FC<Props> = ({
   player,
   analyses,
+  autoBestAnalysis = null,
   activeAnalysis,
   hyperPlan,
   recentLevelUps = {},
   docked = false,
   sessionHistory = [],
+  pinnedLeadUid = null,
+  onPinLead,
   onSelectHunt,
   goal,
   onGoalChange,
@@ -185,6 +194,36 @@ export const HuntView: React.FC<Props> = ({
     for (const m of player.box) map.set(m.uid, m);
     return map;
   }, [player.party, player.box]);
+
+  // Lead Lock selector options: party first, then strongest box Pokémon (grouped cleanly!)
+  const leadPickerOptions = useMemo(() => {
+    const scoreOf = (m: PokeMon) => calcPokehuntForce(m, undefined, undefined, player.trainerLevel);
+    const partyList = [...player.party].sort((a, b) => scoreOf(b) - scoreOf(a));
+    // Deduplicate identical weak box copies by species+lv+tier to keep dropdown clean, always keeping top 60
+    const boxSorted = [...player.box].sort((a, b) => scoreOf(b) - scoreOf(a));
+    const bestBox: PokeMon[] = [];
+    const seenBoxKey = new Set<string>();
+    for (const m of boxSorted) {
+      const key = `${m.sp}:${m.lv}:${tierOf(m)}:${m.fu ?? 0}:${m.sh ? 1 : 0}`;
+      if (m.uid !== pinnedLeadUid && seenBoxKey.has(key)) continue;
+      seenBoxKey.add(key);
+      bestBox.push(m);
+      if (bestBox.length >= 60) break;
+    }
+    if (
+      pinnedLeadUid != null &&
+      !partyList.some((m) => m.uid === pinnedLeadUid) &&
+      !bestBox.some((m) => m.uid === pinnedLeadUid)
+    ) {
+      const found = player.box.find((m) => m.uid === pinnedLeadUid);
+      if (found) bestBox.unshift(found);
+    }
+    const activeMon =
+      player.activeUid != null
+        ? player.party.find((m) => m.uid === player.activeUid) ?? player.party[0] ?? null
+        : player.party[0] ?? null;
+    return { partyList, bestBox, activeMon };
+  }, [player.party, player.box, player.activeUid, player.trainerLevel, pinnedLeadUid]);
 
   const filteredList = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -955,7 +994,7 @@ export const HuntView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Hunt Switcher Row */}
+        {/* Hunt Switcher + Lead Lock ("Caçar com Pokémon escolhido") Row */}
         <div className="mt-3.5 flex flex-wrap items-center gap-2">
           <button
             onClick={() => setBrowsingList(true)}
@@ -963,6 +1002,62 @@ export const HuntView: React.FC<Props> = ({
           >
             Ver as outras caçadas ({analyses.length})
           </button>
+
+          {/* Lead Lock Selector: analyze any Pokémon from Time or PC without having to equip it first! */}
+          {onPinLead && (
+            <div className="inline-flex flex-wrap items-center gap-1.5">
+              <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700">
+                {pinnedLeadUid != null ? (
+                  <Lock className="h-3.5 w-3.5 text-blue-600" />
+                ) : (
+                  <Sparkles className="h-3.5 w-3.5 text-blue-600" />
+                )}
+                <span className="text-[11px] font-semibold text-slate-500">Em campo:</span>
+                <select
+                  aria-label="Escolher Pokémon em campo para analisar"
+                  value={pinnedLeadUid ?? "auto"}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    onPinLead(val === "auto" ? null : Number(val));
+                  }}
+                  className="max-w-[190px] bg-transparent text-xs font-bold text-slate-900 outline-none"
+                >
+                  <option value="auto">Automático (Melhor da conta)</option>
+                  {leadPickerOptions.partyList.length > 0 && (
+                    <optgroup label="Seu Time atual">
+                      {leadPickerOptions.partyList.map((m) => (
+                        <option key={m.uid} value={m.uid}>
+                          {m.uid === player.activeUid ? "★ " : ""}
+                          {formatMonLabel(m)} · Nv {m.lv} {tierOf(m)}
+                          {(m.fu ?? 0) > 0 ? ` +${m.fu}` : ""}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                  {leadPickerOptions.bestBox.length > 0 && (
+                    <optgroup label="Seu PC (não precisa equipar)">
+                      {leadPickerOptions.bestBox.map((m) => (
+                        <option key={m.uid} value={m.uid}>
+                          {formatMonLabel(m)} · Nv {m.lv} {tierOf(m)}
+                          {(m.fu ?? 0) > 0 ? ` +${m.fu}` : ""}
+                        </option>
+                      ))}
+                    </optgroup>
+                  )}
+                </select>
+              </label>
+
+              {leadPickerOptions.activeMon && pinnedLeadUid !== leadPickerOptions.activeMon.uid && (
+                <button
+                  onClick={() => onPinLead(leadPickerOptions.activeMon!.uid)}
+                  title="Fixar o Pokémon que está em campo no jogo agora para ver a melhor caçada e banco pra ele"
+                  className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-bold text-blue-700 transition hover:bg-blue-100"
+                >
+                  Testar meu titular ({formatMonLabel(leadPickerOptions.activeMon)})
+                </button>
+              )}
+            </div>
+          )}
 
           <div className="flex flex-wrap items-center gap-1.5">
             {player.currentHuntId &&
@@ -994,6 +1089,38 @@ export const HuntView: React.FC<Props> = ({
             ))}
           </div>
         </div>
+
+        {/* Pinned Lead Active Banner */}
+        {pinnedLeadUid != null && onPinLead && (
+          <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50/80 px-3.5 py-2 text-xs text-blue-950">
+            <div className="flex flex-wrap items-center gap-2">
+              <Lock className="h-3.5 w-3.5 shrink-0 text-blue-600" />
+              <span>
+                <strong>Modo Pokémon Fixo:</strong> mostrando a melhor caçada e o melhor banco para{" "}
+                <strong>
+                  {formatMonLabel(liveLead)} ({formatLvLabel(liveLead)} · {leadTier})
+                </strong>{" "}
+                em campo.
+                {autoBestAnalysis &&
+                  autoBestAnalysis.lead.uid !== liveLead.uid &&
+                  autoBestAnalysis.trainerXpPerHour > activeAnalysis.trainerXpPerHour * 1.03 && (
+                    <span className="ml-1 text-blue-800">
+                      (No Automático, <strong>{autoBestAnalysis.leadSpecies.name}</strong> em{" "}
+                      <strong>{autoBestAnalysis.hunt.name}</strong> rende{" "}
+                      <strong>≈ {formatXpCompact(autoBestAnalysis.trainerXpPerHour)}/h</strong>.)
+                    </span>
+                  )}
+              </span>
+            </div>
+            <button
+              onClick={() => onPinLead(null)}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-white px-2.5 py-1 text-[11px] font-bold text-blue-700 shadow-2xs ring-1 ring-blue-200 hover:bg-blue-100"
+            >
+              <Unlock className="h-3 w-3" />
+              Voltar p/ Automático
+            </button>
+          </div>
+        )}
 
         {/* F4: Danger Warning Banner (displays effective capped level!) */}
         {activeAnalysis.risk !== "baixo" && (

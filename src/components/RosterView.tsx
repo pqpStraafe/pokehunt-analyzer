@@ -47,6 +47,7 @@ interface Props {
   onSelectMon: (uid: number | null) => void;
   onPokeOp: (action: Record<string, unknown>, label: string) => Promise<void> | void;
   onOpenHunt: (huntId: string) => void;
+  onHuntWithMon?: (uid: number) => void;
   onSimulateMon: (uid: number) => void;
 }
 
@@ -71,6 +72,7 @@ export const RosterView: React.FC<Props> = ({
   onSelectMon,
   onPokeOp,
   onOpenHunt,
+  onHuntWithMon,
   onSimulateMon,
 }) => {
   const [search, setSearch] = useState("");
@@ -551,14 +553,25 @@ export const RosterView: React.FC<Props> = ({
 
         {/* Actions */}
         <div className="mt-4 flex flex-wrap gap-2 border-t border-slate-100 pt-3.5">
-          {monEval.bestHuntId && (
+          {onHuntWithMon ? (
             <button
-              onClick={() => onOpenHunt(monEval.bestHuntId!)}
+              onClick={() => onHuntWithMon(monEval.mon.uid)}
               className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
             >
               <Flame className="h-3.5 w-3.5" />
-              {monEval.bestHuntName} ({formatXpCompact(monEval.bestHuntXpPerHour)}/h)
+              Caçar com {formatMonLabel(monEval.mon)}
+              {monEval.bestHuntName ? ` (${monEval.bestHuntName})` : ""}
             </button>
+          ) : (
+            monEval.bestHuntId && (
+              <button
+                onClick={() => onOpenHunt(monEval.bestHuntId!)}
+                className="inline-flex flex-1 items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 py-2 text-xs font-semibold text-white hover:bg-blue-700"
+              >
+                <Flame className="h-3.5 w-3.5" />
+                {monEval.bestHuntName} ({formatXpCompact(monEval.bestHuntXpPerHour)}/h)
+              </button>
+            )
           )}
           <button
             onClick={() => onSimulateMon(monEval.mon.uid)}

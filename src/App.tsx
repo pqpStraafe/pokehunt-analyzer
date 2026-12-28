@@ -238,6 +238,7 @@ export function App() {
   const [benchPolicy, setBenchPolicy] = useState<BenchPolicy>("high_level");
   const [showAllHunts, setShowAllHunts] = useState(false);
   const [selectedHuntId, setSelectedHuntId] = useState<string | null>(null);
+  const [pinnedLeadUid, setPinnedLeadUid] = useState<number | null>(null);
   const [selectedMonUid, setSelectedMonUid] = useState<number | null>(null);
   const [rosterSheetSeq, setRosterSheetSeq] = useState(0);
   const [connectOpen, setConnectOpen] = useState(false);
@@ -440,6 +441,7 @@ export function App() {
 
         if (switchedToLive) {
           setSelectedHuntId(null);
+          setPinnedLeadUid(null);
           setSelectedMonUid(null);
           setRecentLevelUps({});
           setTrainerLevelUpBadge(null);
@@ -562,9 +564,26 @@ export function App() {
   }, [connectOpen, inExt]);
 
   // F5: Heavy simulations depend ONLY on `simPlayer` (structural changes only — 0ms on XP/gold ticks!)
-  const analyses = useMemo(
+  // Keep global `autoAnalyses` for Plano/Roster/Advice, and compute dedicated `huntAnalyses` when a lead is pinned!
+  const autoAnalyses = useMemo(
     () => analyzeAllHunts(simPlayer, goal, showAllHunts, benchPolicy),
     [simPlayer, goal, showAllHunts, benchPolicy]
+  );
+
+  const effectivePinnedLeadUid = useMemo(() => {
+    if (pinnedLeadUid == null) return null;
+    const exists =
+      simPlayer.party.some((m) => m.uid === pinnedLeadUid) ||
+      simPlayer.box.some((m) => m.uid === pinnedLeadUid);
+    return exists ? pinnedLeadUid : null;
+  }, [pinnedLeadUid, simPlayer.party, simPlayer.box]);
+
+  const analyses = useMemo(
+    () =>
+      effectivePinnedLeadUid != null
+        ? analyzeAllHunts(simPlayer, goal, showAllHunts, benchPolicy, effectivePinnedLeadUid)
+        : autoAnalyses,
+    [effectivePinnedLeadUid, simPlayer, goal, showAllHunts, benchPolicy, autoAnalyses]
   );
 
   const activeAnalysis = useMemo(() => {
@@ -574,16 +593,23 @@ export function App() {
     if (existing) return existing;
     const hunt = HUNT_MAP.get(selectedHuntId);
     return hunt
-      ? analyzeSingleHunt(hunt, simPlayer, goal, benchPolicy, analyses) ?? analyses[0]
+      ? analyzeSingleHunt(
+          hunt,
+          simPlayer,
+          goal,
+          benchPolicy,
+          analyses,
+          effectivePinnedLeadUid
+        ) ?? analyses[0]
       : analyses[0];
-  }, [analyses, selectedHuntId, simPlayer, goal, benchPolicy]);
+  }, [analyses, selectedHuntId, simPlayer, goal, benchPolicy, effectivePinnedLeadUid]);
 
   const hyperPlan = useMemo(
-    () => computeHyperXpPlan(simPlayer, analyses, benchPolicy),
-    [simPlayer, analyses, benchPolicy]
+    () => computeHyperXpPlan(simPlayer, autoAnalyses, benchPolicy),
+    [simPlayer, autoAnalyses, benchPolicy]
   );
 
-  const baseRoster = useMemo(() => evaluateRoster(simPlayer, analyses), [simPlayer, analyses]);
+  const baseRoster = useMemo(() => evaluateRoster(simPlayer, autoAnalyses), [simPlayer, autoAnalyses]);
 
   // F5: Cheap O(N) live XP/fav/party overlay so RosterView bars stay real-time without recalculating DPS/power
   const roster = useMemo(() => {
@@ -618,8 +644,8 @@ export function App() {
   }, [baseRoster, player, simPlayer]);
 
   const advice = useMemo(
-    () => generateActionableAdvice(player, analyses, baseRoster, hyperPlan),
-    [player, analyses, baseRoster, hyperPlan]
+    () => generateActionableAdvice(player, autoAnalyses, baseRoster, hyperPlan),
+    [player, autoAnalyses, baseRoster, hyperPlan]
   );
 
   const highAdviceCount = advice.filter((a) => a.priority === "alta").length;
@@ -962,34 +988,34 @@ export function App() {
     }
     if (payload.kind === "equip-hunt" && payload.huntId) {
       const target =
-        analyses.find((a) => a.hunt.id === payload.huntId) ??
+        autoAnalyses.find((a) => a.hunt.id === payload.huntId) ??
         (HUNT_MAP.has(payload.huntId)
-          ? analyzeSingleHunt(HUNT_MAP.get(payload.huntId)!, simPlayer, goal, benchPolicy, analyses)
+          ? analyzeSingleHunt(HUNT_MAP.get(payload.huntId)!, simPlayer, goal, benchPolicy, autoAnalyses)
           : null);
       if (target) await handleEquipAndGo(target);
       return;
     }
     if (payload.kind === "equip-team" && payload.huntId) {
       const target =
-        analyses.find((a) => a.hunt.id === payload.huntId) ??
+        autoAnalyses.find((a) => a.hunt.id === payload.huntId) ??
         (HUNT_MAP.has(payload.huntId)
-          ? analyzeSingleHunt(HUNT_MAP.get(payload.huntId)!, simPlayer, goal, benchPolicy, analyses)
+          ? analyzeSingleHunt(HUNT_MAP.get(payload.huntId)!, simPlayer, goal, benchPolicy, autoAnalyses)
           : null);
       if (target) await handleEquipTeamOnly(target);
       return;
     }
     if (payload.kind === "apply-moves" && payload.huntId) {
-      const target = analyses.find((a) => a.hunt.id === payload.huntId) ?? analyses[0];
+      const target = autoAnalyses.find((a) => a.hunt.id === payload.huntId) ?? autoAnalyses[0];
       if (target) await handleApplyMoves(target);
       return;
     }
     if (payload.kind === "apply-potions") {
-      await handleApplyPotions(analyses[0] ?? activeAnalysis);
+      await handleApplyPotions(autoAnalyses[0] ?? activeAnalysis);
       return;
     }
     if (payload.kind === "apply-bolas") {
       const rules =
-        payload.ballRules ?? evaluateBalls(player, analyses[0] ?? activeAnalysis).recommendedPreset.rules;
+        payload.ballRules ?? evaluateBalls(player, autoAnalyses[0] ?? activeAnalysis).recommendedPreset.rules;
       await handleApplyBolas(rules, "Preset seguro");
       return;
     }
@@ -1264,11 +1290,17 @@ export function App() {
               <HuntView
                 player={player}
                 analyses={analyses}
+                autoBestAnalysis={autoAnalyses[0] ?? null}
                 activeAnalysis={activeAnalysis}
                 hyperPlan={hyperPlan}
                 recentLevelUps={recentLevelUps}
                 docked={docked}
                 sessionHistory={sessionHistory.points}
+                pinnedLeadUid={effectivePinnedLeadUid}
+                onPinLead={(uid) => {
+                  setPinnedLeadUid(uid);
+                  setSelectedHuntId(null);
+                }}
                 onSelectHunt={(id) => setSelectedHuntId(id)}
                 goal={goal}
                 onGoalChange={setGoal}
@@ -1299,7 +1331,13 @@ export function App() {
                   onSelectMon={setSelectedMonUid}
                   onPokeOp={handlePokeOp}
                   onOpenHunt={(huntId) => {
+                    setPinnedLeadUid(null);
                     setSelectedHuntId(huntId);
+                    setTab("hunts");
+                  }}
+                  onHuntWithMon={(uid) => {
+                    setPinnedLeadUid(uid);
+                    setSelectedHuntId(null);
                     setTab("hunts");
                   }}
                   onSimulateMon={(uid) => {
@@ -1321,6 +1359,7 @@ export function App() {
                   onFetchMarketQuotes={handleFetchMarketQuotes}
                   onEquipCounterTeam={handleEquipGymTeam}
                   onSelectHunt={(huntId) => {
+                    setPinnedLeadUid(null);
                     setSelectedHuntId(huntId);
                     setTab("hunts");
                   }}
@@ -1342,12 +1381,13 @@ export function App() {
               <Suspense fallback={<LazyFallback />}>
                 <AdvisorView
                   player={player}
-                  analyses={analyses}
+                  analyses={autoAnalyses}
                   advice={advice}
                   hyperPlan={hyperPlan}
                   onAction={handleAdviceAction}
                   onExecuteUpgrade={handleExecuteUpgrade}
                   onSelectHunt={(huntId) => {
+                    setPinnedLeadUid(null);
                     setSelectedHuntId(huntId);
                     setTab("hunts");
                   }}
@@ -1408,12 +1448,14 @@ export function App() {
             onImportState={(st) => {
               applyLocalPlayer(st);
               setSelectedHuntId(null);
+              setPinnedLeadUid(null);
               setSelectedMonUid(null);
               showToast("Snapshot importado com sucesso!");
             }}
             onResetDemo={() => {
               applyLocalPlayer(DEMO_PLAYER_STATE);
               setSelectedHuntId(null);
+              setPinnedLeadUid(null);
               setSelectedMonUid(null);
               showToast("Conta Demo restaurada.");
             }}
@@ -1424,6 +1466,7 @@ export function App() {
               setPlayer(next);
               setAwaitingLive(true);
               setSelectedHuntId(null);
+              setPinnedLeadUid(null);
               setSelectedMonUid(null);
               sendLiveCommand({ kind: "request-snapshot" });
               showToast("Reconectando à conta ao vivo...");
