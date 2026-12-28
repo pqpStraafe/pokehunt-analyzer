@@ -2,7 +2,6 @@ import React, { useEffect, useMemo, useState } from "react";
 import {
   Calendar,
   CheckCircle2,
-  Coins,
   Crown,
   Flame,
   Home,
@@ -29,7 +28,6 @@ import { aggregateMostUsedPokemon, valuePlayerBox } from "../engine/liveMeta";
 import type {
   CompactMarketListing,
   LiveMetaState,
-  MarketQueryKey,
   PlacarCategory,
 } from "../engine/liveMetaTypes";
 import { DB, getSpecies, getSpriteUrl, tierOf, TYPE_PT } from "../engine/pokehuntMath";
@@ -135,9 +133,6 @@ interface Props {
   liveMeta: LiveMetaState;
   inExt: boolean;
   onFetchPlacar: (cats: PlacarCategory[]) => Promise<void>;
-  onFetchBoards: () => Promise<void>;
-  onFetchMarketQuotes: (keys: MarketQueryKey[]) => Promise<void>;
-  onEquipCounterTeam: (mons: PokeMon[], label: string) => void;
   onSelectHunt: (huntId: string) => void;
   onHuntWithMon?: (uid: number) => void;
 }
@@ -167,9 +162,6 @@ export const MetaRankingView: React.FC<Props> = ({
   liveMeta,
   inExt,
   onFetchPlacar,
-  onFetchBoards,
-  onFetchMarketQuotes,
-  onEquipCounterTeam,
   onSelectHunt,
   onHuntWithMon,
 }) => {
@@ -189,7 +181,6 @@ export const MetaRankingView: React.FC<Props> = ({
   const [manualTier, setManualTier] = useState<PokemonTier>("A");
   const [selectedTypeCounter, setSelectedTypeCounter] = useState<string>("psychic");
   const [loadingLb, setLoadingLb] = useState(false);
-  const [loadingMarket, setLoadingMarket] = useState(false);
   const [clockTick, setClockTick] = useState(() => Date.now());
 
   // Refresh real-time event countdowns & Market 5-min TTL every 30s while open
@@ -320,7 +311,6 @@ export const MetaRankingView: React.FC<Props> = ({
         new Set<PlacarCategory>([placarCat, "time", "xph", "forte", "lv"])
       ).slice(0, 5);
       await onFetchPlacar(cats);
-      await onFetchBoards();
     } finally {
       setLoadingLb(false);
     }
@@ -336,16 +326,6 @@ export const MetaRankingView: React.FC<Props> = ({
       } finally {
         setLoadingLb(false);
       }
-    }
-  };
-
-  const handleQuoteMarket = async () => {
-    if (boxVal.missingQueryKeys.length === 0) return;
-    setLoadingMarket(true);
-    try {
-      await onFetchMarketQuotes(boxVal.missingQueryKeys);
-    } finally {
-      setLoadingMarket(false);
     }
   };
 
@@ -408,7 +388,7 @@ export const MetaRankingView: React.FC<Props> = ({
                 Ranking ao Vivo & Pokémon Mais Usados no Servidor
               </h2>
               <p className="text-xs text-slate-500">
-                Consulta oficial via sua sessão em pokehunt.com.br (sem sobrecarregar o jogo) e cruza os Top times com o seu PC.
+                Consulta HTTP somente leitura (zero tráfego WebSocket). Chefe da Semana e Shinies sincronizam automaticamente quando você abre o Ranking no jogo.
               </p>
             </div>
             <button
@@ -1155,24 +1135,16 @@ export const MetaRankingView: React.FC<Props> = ({
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
             <div>
               <h2 className="text-base font-extrabold text-slate-950">
-                Avaliação ao Vivo do seu PC no Mercado (Líquido pós-taxa 15%)
+                Avaliação Passiva do Mercado (Líquido pós-taxa 15% & Nota 0–10)
               </h2>
               <p className="text-xs text-slate-500">
-                Protege contra anúncios troll/snipe, ancora nas vendas concluídas (<code>hist</code>) e compara com o piso instantâneo do Prof. Oak.
+                100% somente leitura: abra o <strong>Mercado</strong> dentro do PokéHunt e filtre os Pokémon que quiser consultar — os preços, média de vendas (<code>hist</code>) e Nota 0–10 aparecem aqui automaticamente!
               </p>
             </div>
-            <button
-              onClick={handleQuoteMarket}
-              disabled={loadingMarket || !inExt || boxVal.missingQueryKeys.length === 0}
-              className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-xs font-extrabold text-white shadow-xs transition hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              <Coins className={`h-3.5 w-3.5 ${loadingMarket ? "animate-spin" : ""}`} />
-              {loadingMarket
-                ? "Cotando no Mercado..."
-                : boxVal.missingQueryKeys.length > 0
-                  ? `Cotar meu PC (${boxVal.missingQueryKeys.length} espécies)`
-                  : "Tudo cotado!"}
-            </button>
+            <span className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-extrabold text-emerald-800">
+              <CheckCircle2 className="h-3.5 w-3.5" />
+              Sincronização passiva (0 envio WS)
+            </span>
           </div>
 
           {/* KPI Strip */}
@@ -1305,7 +1277,7 @@ export const MetaRankingView: React.FC<Props> = ({
                           </span>
                         ) : (
                           <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-800">
-                            Clique Cotar
+                            Busque no Mercado
                           </span>
                         )}
                       </td>
@@ -1329,7 +1301,7 @@ export const MetaRankingView: React.FC<Props> = ({
                   Análise dos Pokémon à Venda no Mercado (Nota 0–10 & Custo-Benefício)
                 </h3>
                 <p className="text-xs text-slate-500">
-                  Abra o Mercado no jogo (ou clique em Cotar acima) — cada Pokémon anunciado ganha Nota 0–10, Radar de IVs e aviso de Pechincha vs Caro.
+                  Abra o Mercado no jogo e navegue pelos anúncios — cada Pokémon visto ganha Nota 0–10, Radar de IVs e aviso de Pechincha vs Caro.
                 </p>
               </div>
             </div>
@@ -1576,18 +1548,18 @@ export const MetaRankingView: React.FC<Props> = ({
               </div>
               <p className="mt-2 text-[11px] text-slate-600">{dailyLegend.hint}</p>
               {dailyLegend.bestCounters.length > 0 && (
-                <button
-                  onClick={() =>
-                    onEquipCounterTeam(
-                      dailyLegend.bestCounters.map((c) => c.mon),
-                      `Lendário ${dailyLegend.name}`
-                    )
-                  }
-                  className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-slate-900 px-3 py-1.5 text-xs font-bold text-white hover:bg-slate-800"
-                >
-                  <Swords className="h-3.5 w-3.5" />
-                  Equipar melhores counters ({dailyLegend.bestCounters[0].name}...)
-                </button>
+                <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-[11px] text-slate-700">
+                  <div className="flex items-center gap-1.5 font-extrabold text-slate-900">
+                    <Swords className="h-3.5 w-3.5 text-amber-600" />
+                    Melhores counters (monte no jogo):
+                  </div>
+                  <div className="mt-1 font-semibold text-slate-600">
+                    {dailyLegend.bestCounters
+                      .slice(0, 6)
+                      .map((c, idx) => `${idx + 1}. ${c.name}`)
+                      .join(" · ")}
+                  </div>
+                </div>
               )}
             </div>
 
@@ -1621,18 +1593,18 @@ export const MetaRankingView: React.FC<Props> = ({
                     5 de 6 são <strong>Veneno</strong> (Arbok, Weezing, Golbat, Muk, Nidoking + Persian). Leve <strong>Psíquico</strong> e <strong>Terra</strong>!
                   </p>
                   {rocketInfo.bestCounters.length > 0 && (
-                    <button
-                      onClick={() =>
-                        onEquipCounterTeam(
-                          rocketInfo.bestCounters.map((c) => c.mon),
-                          "Invasão Rocket"
-                        )
-                      }
-                      className="mt-3 inline-flex w-full items-center justify-center gap-1.5 rounded-xl bg-rose-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-rose-700"
-                    >
-                      <Swords className="h-3.5 w-3.5" />
-                      Equipar anti-Rocket ({rocketInfo.bestCounters[0].name}...)
-                    </button>
+                    <div className="mt-3 rounded-xl border border-rose-200 bg-white/80 px-3 py-2 text-[11px] text-rose-950">
+                      <div className="flex items-center gap-1.5 font-extrabold text-rose-800">
+                        <Swords className="h-3.5 w-3.5 text-rose-600" />
+                        Time anti-Rocket recomendado (monte no jogo):
+                      </div>
+                      <div className="mt-1 font-semibold text-slate-700">
+                        {rocketInfo.bestCounters
+                          .slice(0, 6)
+                          .map((c, idx) => `${idx + 1}. ${c.name}`)
+                          .join(" · ")}
+                      </div>
+                    </div>
                   )}
                 </div>
               );

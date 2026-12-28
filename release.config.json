@@ -1,12 +1,10 @@
 {
   "repo": "pqpStraafe/pokehunt-analyzer",
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
-  "minBridgeVersion": "3.2.0",
+  "minBridgeVersion": "3.4.0",
   "changelog": [
-    "Matemática de Sinergia corrigida: veloz só acelera caminhada (nunca velocidade de ataque), suporte total a times mono-tipo 6× (+15% dano do tipo + perk Tier 3) e erro médio de calibração reduzido para 3,52%",
-    "Nota 0–10 de cada Pokémon com Gráfico Radar Hexagonal (IVs deste / Status da espécie, destacando em azul o que os golpes usam) no Roster e no Mercado",
-    "Tier List por Nível (4 tiers, nota base 100 + nota Tier S entre parênteses + tags 'você tem' e 'só evoluir') totalmente grátis",
-    "Simulador real de 300 lutas para todos os 8 Ginásios, 15 Desafiantes e Liga Kanto (Elite Four + Blue) com % exata de vitória e ordem ideal ('Leve nesta ordem')",
-    "Análise dos Pokémon do Mercado (Nota 0–10, Pechincha/Caro e Radar ao vivo) + seletor 'Em campo' (Pokémon Fixo)"
+    "100% Somente Leitura (Sem Automação — 100% dentro das regras do PokéHunt): removidos TODOS os envios no WebSocket (zero ws.send / zero ações automáticas no jogo)",
+    "Mantidas todas as análises ao vivo em tempo real: Melhor Caçada + Pokémon Fixo ('Em campo'), Nota 0–10 + Radar Hexagonal, Tier List por Nível (4 tiers), Simulador de 300 lutas (Ginásios, Desafiantes e Liga Kanto), Análise passiva do Mercado, Plano Turbo XP e receitas detalhadas de Golpes, Poções e Pokébolas",
+    "Atualização obrigatória do script Tampermonkey (minBridgeVersion 3.4.0) para garantir que todos os usuários migrem para o bridge 100% passivo"
   ]
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   Award,
   BookOpen,
@@ -6,7 +6,6 @@ import {
   Crown,
   Egg,
   Sparkles,
-  Swords,
   TreePine,
 } from "lucide-react";
 import {
@@ -30,14 +29,12 @@ import {
   evaluateGyms,
   evaluateTrainerTree,
 } from "../engine/progression";
-import type { PlayerState, PokeMon } from "../engine/types";
+import type { PlayerState } from "../engine/types";
 import { TIER_COLORS, formatDec, formatInt, getTypeTheme } from "../utils/format";
 import { TypeWatermark } from "./TypeWatermark";
 
 interface Props {
   player: PlayerState;
-  onEquipGymTeam: (mons: PokeMon[], gymName: string) => void;
-  onPokeOp: (action: Record<string, unknown>, label: string) => Promise<void> | void;
 }
 
 type SubTab = "gyms" | "tree" | "bestiary";
@@ -53,30 +50,11 @@ function gymUnlockedHuntsRange(gymId: string, recLv: number): string {
   return `caçadas ${minLv} a ${maxLv}`;
 }
 
-export const ProgressView: React.FC<Props> = ({ player, onEquipGymTeam, onPokeOp }) => {
+export const ProgressView: React.FC<Props> = ({ player }) => {
   const [sub, setSub] = useState<SubTab>("gyms");
   const [selectedGymId, setSelectedGymId] = useState<string | null>(null);
   const [showAllChallengers, setShowAllChallengers] = useState(false);
   const [showLeague, setShowLeague] = useState(false);
-  const [armedBestiary, setArmedBestiary] = useState<string | null>(null);
-  const [pendingKey, setPendingKey] = useState<string | null>(null);
-  const armTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (armTimerRef.current !== null) window.clearTimeout(armTimerRef.current);
-    };
-  }, []);
-
-  const runOp = async (key: string, action: Record<string, unknown>, label: string) => {
-    if (pendingKey !== null) return;
-    setPendingKey(key);
-    try {
-      await onPokeOp(action, label);
-    } finally {
-      setPendingKey(null);
-    }
-  };
 
   const gyms = useMemo(() => evaluateGyms(player), [player]);
   const challengers = useMemo(() => evaluateChallengers(player), [player]);
@@ -287,19 +265,9 @@ export const ProgressView: React.FC<Props> = ({ player, onEquipGymTeam, onPokeOp
                     </div>
 
                     {activeGymSim.recommendedOrder.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          onEquipGymTeam(
-                            activeGymSim.recommendedOrder,
-                            `${activeGym.gym.leader} (${activeGym.gym.city})`
-                          )
-                        }
-                        className="inline-flex items-center gap-1.5 rounded-xl bg-white px-3.5 py-2 text-xs font-extrabold text-slate-950 shadow-sm transition hover:bg-slate-100"
-                      >
-                        <Swords className="h-3.5 w-3.5 text-blue-600" />
-                        Equipar nesta ordem ({activeGymSim.recommendedOrder.length})
-                      </button>
+                      <span className="inline-flex items-center gap-1.5 rounded-xl bg-white/20 px-3 py-1.5 text-xs font-extrabold backdrop-blur-xs">
+                        Monte a ordem abaixo no jogo ({activeGymSim.recommendedOrder.length} Pokémon)
+                      </span>
                     )}
                   </div>
                 </div>
@@ -486,22 +454,11 @@ export const ProgressView: React.FC<Props> = ({ player, onEquipGymTeam, onPokeOp
                       </div>
 
                       {c.sim.recommendedOrder.length > 0 && (
-                        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-200/70 pt-2">
-                          <div className="text-[11px] text-slate-600">
-                            <strong>Ordem:</strong>{" "}
-                            {c.sim.recommendedOrder
-                              .map((m, idx) => `${idx + 1}. ${formatMonLabel(m)}`)
-                              .join(" → ")}
-                          </div>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onEquipGymTeam(c.sim.recommendedOrder, `Desafiante ${c.challenger.name}`)
-                            }
-                            className="shrink-0 rounded-lg bg-slate-900 px-2.5 py-1 text-[10px] font-bold text-white hover:bg-slate-800"
-                          >
-                            Equipar
-                          </button>
+                        <div className="border-t border-slate-200/70 pt-2 text-[11px] text-slate-600">
+                          <strong>Leve nesta ordem:</strong>{" "}
+                          {c.sim.recommendedOrder
+                            .map((m, idx) => `${idx + 1}. ${formatMonLabel(m)}`)
+                            .join(" → ")}
                         </div>
                       )}
                     </div>
@@ -545,15 +502,6 @@ export const ProgressView: React.FC<Props> = ({ player, onEquipGymTeam, onPokeOp
                       ({leagueSim.wins}/{leagueSim.trials} campeonatos vencidos)
                     </span>
                   </div>
-                  {leagueSim.recommendedOrder.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => onEquipGymTeam(leagueSim.recommendedOrder, "Liga Kanto")}
-                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
-                    >
-                      Equipar time da Liga (6)
-                    </button>
-                  )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-2 sm:grid-cols-5">
@@ -657,19 +605,9 @@ export const ProgressView: React.FC<Props> = ({ player, onEquipGymTeam, onPokeOp
                   </div>
 
                   {rec.unlocked && tree.unspent > 0 && (
-                    <button
-                      disabled={pendingKey !== null}
-                      onClick={() =>
-                        runOp(
-                          `arv:${rec.node.id}`,
-                          { op: "arv-buy", no: rec.node.id, at: rec.currentLv },
-                          `Ponto aplicado em ${rec.node.id}!`
-                        )
-                      }
-                      className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
-                    >
-                      {pendingKey === `arv:${rec.node.id}` ? "Enviando..." : "+1 ponto agora"}
-                    </button>
+                    <span className="rounded-lg bg-blue-50 px-2.5 py-1 text-[11px] font-extrabold text-blue-700">
+                      Próximo ponto recomendado
+                    </span>
                   )}
                 </div>
               ))}
@@ -749,44 +687,19 @@ export const ProgressView: React.FC<Props> = ({ player, onEquipGymTeam, onPokeOp
                       </div>
                     </div>
 
-                    {o.readyToClaim && (() => {
-                      const canAfford = player.gold >= o.claimCostGold;
-                      const bKey = `best:${o.speciesId}:${o.claimedRank}`;
-                      const isArmed = armedBestiary === bKey;
-                      const isPending = pendingKey === bKey;
-                      return (
-                        <button
-                          disabled={!canAfford || pendingKey !== null}
-                          onClick={() => {
-                            if (!isArmed) {
-                              setArmedBestiary(bKey);
-                              if (armTimerRef.current !== null) window.clearTimeout(armTimerRef.current);
-                              armTimerRef.current = window.setTimeout(() => setArmedBestiary(null), 5000);
-                              return;
-                            }
-                            setArmedBestiary(null);
-                            runOp(
-                              bKey,
-                              { op: "best-pega", sp: o.speciesId, at: o.claimedRank },
-                              `Rank ${o.nextRank} de ${o.name} resgatado!`
-                            );
-                          }}
-                          className={`shrink-0 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition disabled:opacity-45 ${
-                            isArmed
-                              ? "bg-amber-600 text-white hover:bg-amber-700"
-                              : "bg-emerald-600 text-white hover:bg-emerald-700"
-                          }`}
-                        >
-                          {isPending
-                            ? "Enviando..."
-                            : !canAfford
-                              ? "PG insuf."
-                              : isArmed
-                                ? `Confirmar (${formatInt(o.claimCostGold)} PG)`
-                                : "Resgatar"}
-                        </button>
-                      );
-                    })()}
+                    {o.readyToClaim && (
+                      <span
+                        className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
+                          player.gold >= o.claimCostGold
+                            ? "bg-emerald-100 text-emerald-800"
+                            : "bg-slate-200 text-slate-600"
+                        }`}
+                      >
+                        {player.gold >= o.claimCostGold
+                          ? "Pronto p/ resgatar no jogo"
+                          : "PG insuf."}
+                      </span>
+                    )}
                   </div>
                 ))}
               </div>

@@ -138,8 +138,8 @@ export const ConnectModal: React.FC<Props> = ({
   const handleCopyInviteMessage = async () => {
     if (!shareUrl) return;
     const invite = [
-      `🔥 PokéHunt Analyzer v${APP_VERSION} (grátis + atualização automática!)`,
-      `Calcula sua melhor caçada em tempo real, monta time por fraqueza 2×, ajusta poções e pokébolas (com proteção de Master Ball) e faz upgrade em 1 clique.`,
+      `🔥 PokéHunt Analyzer v${APP_VERSION} (100% grátis + somente leitura, sem automação!)`,
+      `Analisa sua conta ao vivo dentro das regras do jogo: melhor caçada (erro ~3,5%), Nota 0–10 + Radar de IVs, Tier List por Nível, 300 lutas em Ginásios/Liga, dicas de Poções/Pokébolas e Análise de Mercado!`,
       ``,
       `👉 Instale em 30s (Tampermonkey ou Extensão): ${shareUrl}`,
       `💡 Dica: no Chrome/Edge ative "Permitir scripts de usuário" nas configurações do Tampermonkey e use Alt+A no jogo!`,
@@ -167,8 +167,8 @@ export const ConnectModal: React.FC<Props> = ({
               Conectar & Compartilhar PokéHunt Analyzer
             </h2>
             <p className="mt-0.5 text-sm text-slate-600">
-              Sincronize sua conta real de <strong>pokehunt.com.br/game</strong> ao vivo ou mande o
-              link com atualização automática pros seus amigos.
+              100% somente leitura (dicas e simulador — zero automação no jogo). Sincronize sua conta
+              real de <strong>pokehunt.com.br/game</strong> ao vivo ou mande o link pros seus amigos.
             </p>
           </div>
           <button

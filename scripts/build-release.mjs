@@ -89,7 +89,7 @@ const headerLines = [
   "// @name         PokéHunt Analyzer",
   `// @namespace    ${repo ? `https://github.com/${repo}` : "https://pokehunt.com.br/"}`,
   `// @version      ${version}`,
-  "// @description  Analisador ao vivo para PokéHunt (pokehunt.com.br): melhor caçada, time por fraqueza 2x, XP/h calibrado, poções, pokébolas, upgrade 1-clique, Meta e níveis ao vivo.",
+  "// @description  Analisador ao vivo 100% somente leitura (sem automação) para PokéHunt (pokehunt.com.br): melhor caçada, Nota 0-10 + Radar, Tier List por Nível, 300 lutas em Ginásios, dicas de Poções/Pokébolas e Mercado.",
   "// @match        https://pokehunt.com.br/*",
   "// @run-at       document-start",
   "// @grant        none",
@@ -181,11 +181,11 @@ const indexHtml = `<!doctype html>
 <body>
   <main class="wrap">
     <section class="hero">
-      <div class="pill"><span class="dot"></span> PokéHunt Analyzer · v${escapeHtml(version)} · Atualizações Automáticas</div>
+      <div class="pill"><span class="dot"></span> PokéHunt Analyzer · v${escapeHtml(version)} · 100% Somente Leitura (Sem Automação)</div>
       <h1>O Analisador ao Vivo do PokéHunt</h1>
       <p class="sub">
-        Calcula sua melhor caçada em tempo real (calibrado em ~4,7% de erro), monta o time por fraqueza 2× da fase,
-        audita poções e pokébolas (proteção Master Ball), executa Rare Candy + Evolução + Fusão com proteção total e atualiza níveis e XP ao vivo.
+        100% somente leitura e dentro das regras do jogo (nunca envia cliques ou ações automáticas). Calcula sua melhor caçada em tempo real (erro médio ~3,5%),
+        Nota 0–10 + Radar de IVs, Tier List por Nível, simulador de 300 lutas para Ginásios/Liga, análise de Mercado e receitas de Poções e Pokébolas.
       </p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="./pokehunt-analyzer.user.js">⚡ Instalar em 1 Clique (Auto-Update)</a>
@@ -238,10 +238,10 @@ const indexHtml = `<!doctype html>
     <section class="section">
       <h2 style="margin-top:0">O que tem no PokéHunt Analyzer</h2>
       <div class="feats">
-        <div class="feat"><b>🎯 Melhor Caçada & XP/h Real</b>Simula todas as 239 caçadas calibradas com a física real do jogo + gráfico ao vivo.</div>
-        <div class="feat"><b>⚡ Ações Seguras em 1 Clique</b>Rare Candy, Evolução (checa Pedras/Token), Fusão segura, Time, Golpes, Poções e Pokébolas.</div>
-        <div class="feat"><b>🛡️ Proteção Total da Conta</b>Bloqueia duplicatas de espécie no time, protege Master Ball e aborta se fusão falhar.</div>
-        <div class="feat"><b>🏆 Meta, Ranking & Cockpit Dock</b>Modo Dock lateral 560px persistente, atalho Alt+A, Meta do servidor e Caçada Offline.</div>
+        <div class="feat"><b>🎯 Melhor Caçada & XP/h Real</b>Simula todas as 239 caçadas calibradas (~3,5% de erro), seletor Em campo e gráfico ao vivo.</div>
+        <div class="feat"><b>📊 Nota 0–10, Radar & Tier List</b>Radar hexagonal de IVs (azul nos golpes usados) + Tier List por Nível (4 tiers) 100% grátis.</div>
+        <div class="feat"><b>⚔️ 300 Lutas em Ginásios & Liga</b>Simulador fiel ao jogo calcula sua % real de vitória e a ordem exata ("Leve nesta ordem").</div>
+        <div class="feat"><b>🛡️ 100% Somente Leitura</b>Zero automação e zero envio no WebSocket — só lê os dados passivamente para dar dicas e receitas.</div>
       </div>
     </section>
 

@@ -18,7 +18,6 @@ import {
 } from "lucide-react";
 import { DEMO_PLAYER_STATE } from "./data/demoState";
 import { evaluateRoster, generateActionableAdvice } from "./engine/advisor";
-import { evaluateBalls, sanitizeBallRules } from "./engine/ballAdvisor";
 import { computeHyperXpPlan } from "./engine/hyperXp";
 import {
   isRunningInExtension,
@@ -38,26 +37,18 @@ import type {
   LiveGlRankState,
   LiveMetaState,
   MarketBucketQuote,
-  MarketQueryKey,
   PlacarCategory,
   PlacarSnapshot,
 } from "./engine/liveMetaTypes";
 import {
   HUNT_MAP,
-  STONE_LABEL_PT,
-  checkRequiredStones,
   formatMonLabel,
-  getRequiredEvolutionStone,
   getSpecies,
 } from "./engine/pokehuntMath";
-import { evaluatePotions, generateOptimalAutoSwitch } from "./engine/progression";
 import { analyzeAllHunts, analyzeSingleHunt } from "./engine/simulator";
 import type {
   ActionableAdvice,
-  BallRule,
   BenchPolicy,
-  HuntAnalysis,
-  HyperXpStep,
   LiveLevelUpInfo,
   OptimizeGoal,
   PlayerState,
@@ -650,433 +641,41 @@ export function App() {
 
   const highAdviceCount = advice.filter((a) => a.priority === "alta").length;
 
-  // Live / Demo Action Handlers (strip "tackle" before sending `golpe-regras`, matching PokéHunt Et()!)
-  const handleEquipAndGo = async (analysis: HuntAnalysis) => {
-    const newParty = [analysis.lead, ...analysis.bench.map((b) => b.mon)];
-    const uids = newParty.map((m) => m.uid);
-    const moveRules = analysis.moveRecommendations
-      .filter((r) => r.move.id !== "tackle")
-      .map((r) => r.suggestedRule);
-
-    if (player.source === "live" && inExt) {
-      const res = await sendLiveCommand({
-        kind: "equip-and-hunt",
-        huntId: analysis.hunt.id,
-        uids,
-        leadUid: analysis.lead.uid,
-        moveRules,
-        inHuntNow: Boolean(player.currentHuntId),
-      });
-      showToast(res.message, res.ok);
-      return;
-    }
-
-    const all = [...player.party, ...player.box];
-    const uidSet = new Set(uids);
-    applyLocalPlayer({
-      ...player,
-      party: uids
-        .map((id) => all.find((m) => m.uid === id))
-        .filter((m): m is PokeMon => Boolean(m))
-        .map((m) => (m.uid === analysis.lead.uid ? { ...m, gr: moveRules } : m)),
-      box: all.filter((m) => !uidSet.has(m.uid)),
-      activeUid: analysis.lead.uid,
-      currentHuntId: analysis.hunt.id,
-      liveSession: analysis.hunt.id === player.currentHuntId ? player.liveSession : null,
-    });
-    showToast(`Demo: equipado ${analysis.leadSpecies.name} e movido para ${analysis.hunt.name}!`);
-  };
-
-  const handleEquipTeamOnly = async (analysis: HuntAnalysis) => {
-    const newParty = [analysis.lead, ...analysis.bench.map((b) => b.mon)];
-    const uids = newParty.map((m) => m.uid);
-    const moveRules = analysis.moveRecommendations
-      .filter((r) => r.move.id !== "tackle")
-      .map((r) => r.suggestedRule);
-
-    if (player.source === "live" && inExt) {
-      const res = await sendLiveCommand({
-        kind: "equip-team",
-        uids,
-        leadUid: analysis.lead.uid,
-        moveRules,
-      });
-      showToast(res.message, res.ok);
-      return;
-    }
-
-    const all = [...player.party, ...player.box];
-    const uidSet = new Set(uids);
-    applyLocalPlayer({
-      ...player,
-      party: uids
-        .map((id) => all.find((m) => m.uid === id))
-        .filter((m): m is PokeMon => Boolean(m))
-        .map((m) => (m.uid === analysis.lead.uid ? { ...m, gr: moveRules } : m)),
-      box: all.filter((m) => !uidSet.has(m.uid)),
-      activeUid: analysis.lead.uid,
-    });
-    showToast(`Demo: time trocado com ${analysis.leadSpecies.name} em campo!`);
-  };
-
-  const handleApplyMoves = async (analysis: HuntAnalysis) => {
-    const moveRules = analysis.moveRecommendations
-      .filter((r) => r.move.id !== "tackle")
-      .map((r) => r.suggestedRule);
-    if (player.source === "live" && inExt) {
-      const res = await sendLiveCommand({
-        kind: "apply-moves",
-        leadUid: analysis.lead.uid,
-        moveRules,
-      });
-      showToast(res.message, res.ok);
-      return;
-    }
-    applyLocalPlayer({
-      ...player,
-      party: player.party.map((m) => (m.uid === analysis.lead.uid ? { ...m, gr: moveRules } : m)),
-      box: player.box.map((m) => (m.uid === analysis.lead.uid ? { ...m, gr: moveRules } : m)),
-    });
-    showToast(`Prioridades de golpes sincronizadas em ${analysis.leadSpecies.name}!`);
-  };
-
-  const handleApplyAutoSwitch = async (analysis: HuntAnalysis) => {
-    const eq = generateOptimalAutoSwitch(analysis, player);
-    if (eq.length === 0) {
-      showToast("Nenhum reserva de nível alto disponível para Auto-Switch.", false);
-      return;
-    }
-    if (player.source === "live" && inExt) {
-      const res = await sendLiveCommand({ kind: "apply-eq", eq });
-      showToast(res.message, res.ok);
-      return;
-    }
-    applyLocalPlayer({ ...player, eqRules: eq });
-    showToast("Auto-Switch anti-wipe configurado (mantém titular > 28% HP e troca p/ reserva)!");
-  };
-
-  const handleApplyPotions = async (analysis?: HuntAnalysis | null) => {
-    const audit = evaluatePotions(player, analysis ?? activeAnalysis);
-    if (player.source === "live" && inExt) {
-      const res = await sendLiveCommand({ kind: "apply-potions", pocoes: audit.recommendedRules });
-      showToast(res.message, res.ok);
-      return;
-    }
-    applyLocalPlayer({ ...player, potions: audit.recommendedRules });
-    showToast(`Poções ajustadas: ${audit.recommendedSummary}`);
-  };
-
-  const handleApplyBolas = async (rules: BallRule[], label?: string) => {
-    const safeRules = sanitizeBallRules(rules);
-    if (player.source === "live" && inExt) {
-      const res = await sendLiveCommand({ kind: "apply-bolas", bolas: safeRules });
-      showToast(res.ok && label ? `Pokébolas aplicadas (${label})!` : res.message, res.ok);
-      return;
-    }
-    applyLocalPlayer({ ...player, ballRules: safeRules });
-    showToast(`Demo: regras de Pokébolas aplicadas${label ? ` (${label})` : ""}!`);
-  };
-
-  const handleSetOfflineHunt = async (huntId: string) => {
-    const hName = HUNT_MAP.get(huntId)?.name ?? huntId;
-    if (player.source === "live" && inExt) {
-      const res = await sendLiveCommand({ kind: "set-offline-hunt", hunt: huntId });
-      showToast(res.ok ? `Caçada Offline sincronizada para ${hName}!` : res.message, res.ok);
-      return;
-    }
-    applyLocalPlayer({ ...player, offlineHuntId: huntId });
-    showToast(`Demo: Caçada Offline definida para ${hName}!`);
-  };
-
-  const handleEquipGymTeam = async (mons: PokeMon[], gymName: string) => {
-    const uids = mons.map((m) => m.uid);
-    if (uids.length === 0) return;
-    if (player.source === "live" && inExt) {
-      const res = await sendLiveCommand({
-        kind: "equip-team",
-        uids,
-        leadUid: uids[0],
-      });
-      showToast(res.ok ? `Contra-time equipado para ${gymName}!` : res.message, res.ok);
-      return;
-    }
-    const all = [...player.party, ...player.box];
-    const uidSet = new Set(uids);
-    applyLocalPlayer({
-      ...player,
-      party: uids.map((id) => all.find((m) => m.uid === id)).filter((m): m is PokeMon => Boolean(m)),
-      box: all.filter((m) => !uidSet.has(m.uid)),
-      activeUid: uids[0],
-    });
-    showToast(`Demo: contra-time equipado para ${gymName}!`);
-  };
-
-  const handlePokeOp = async (action: Record<string, unknown>, label: string) => {
-    if (player.source === "live" && inExt) {
-      const res = await sendLiveCommand({ kind: "poke-op", action });
-      showToast(res.ok ? label : res.message, res.ok);
-      return;
-    }
-    // Demo mode support for P5 reversible Roster operations
-    const op = action.op;
-    const uid = typeof action.uid === "number" ? action.uid : null;
-    if (uid !== null) {
-      if (op === "fav") {
-        const nextFav = typeof action.on === "boolean" ? action.on : undefined;
-        applyLocalPlayer({
-          ...player,
-          party: player.party.map((m) =>
-            m.uid === uid ? { ...m, fv: nextFav !== undefined ? nextFav : !m.fv } : m
-          ),
-          box: player.box.map((m) =>
-            m.uid === uid ? { ...m, fv: nextFav !== undefined ? nextFav : !m.fv } : m
-          ),
-        });
-        showToast(`Demo: ${label}`);
-        return;
-      }
-      if (op === "set-active" && player.party.some((m) => m.uid === uid)) {
-        applyLocalPlayer({ ...player, activeUid: uid });
-        showToast(`Demo: ${label}`);
-        return;
-      }
-      if (op === "to-party") {
-        const mon = player.box.find((m) => m.uid === uid);
-        if (!mon) return;
-        if (player.party.some((m) => m.sp === mon.sp)) {
-          showToast(`Bloqueado: já existe ${getSpecies(mon.sp).name} no time (máx. 1 por espécie).`, false);
-          return;
-        }
-        if (player.party.length >= 6) {
-          showToast("Time cheio (6/6). Mova alguém para o PC primeiro.", false);
-          return;
-        }
-        applyLocalPlayer({
-          ...player,
-          party: [...player.party, mon],
-          box: player.box.filter((m) => m.uid !== uid),
-        });
-        showToast(`Demo: ${label}`);
-        return;
-      }
-      if (op === "to-box") {
-        const mon = player.party.find((m) => m.uid === uid);
-        if (!mon) return;
-        if (player.party.length <= 1) {
-          showToast("Bloqueado: o time precisa de pelo menos 1 Pokémon.", false);
-          return;
-        }
-        const nextParty = player.party.filter((m) => m.uid !== uid);
-        applyLocalPlayer({
-          ...player,
-          party: nextParty,
-          box: [mon, ...player.box],
-          activeUid: player.activeUid === uid ? nextParty[0]?.uid ?? null : player.activeUid,
-        });
-        showToast(`Demo: ${label}`);
-        return;
-      }
-    }
-    showToast(`${label} (conecte a extensão ao vivo para executar no jogo).`);
-  };
-
+  // Read-only HTTP Placar refresh (zero WebSocket packets)
   const handleFetchPlacar = async (cats: PlacarCategory[]) => {
     const res = await sendLiveCommand({ kind: "fetch-placar", cats });
     showToast(res.message, res.ok);
   };
 
-  const handleFetchBoards = async () => {
-    await sendLiveCommand({ kind: "fetch-boards" });
-  };
-
-  const handleFetchMarketQuotes = async (keys: MarketQueryKey[]) => {
-    const res = await sendLiveCommand({ kind: "fetch-market-quotes", keys });
-    showToast(res.message, res.ok);
-  };
-
-  const handleExecuteUpgrade = async (step: HyperXpStep) => {
-    if (!step.mon) return;
-    const targetMon = [...player.party, ...player.box].find((m) => m.uid === step.mon!.uid) ?? step.mon;
-
-    // F3: Per-stone pre-check before touching gold or Rare Candies!
-    const stoneCheck = checkRequiredStones(step.requiredStones ?? [], player.pedras);
-    if (!stoneCheck.ok) {
-      const missingLabel = stoneCheck.missing.map((k) => STONE_LABEL_PT[k] ?? k).join(", ");
-      showToast(`Falta item de evolução no inventário: ${missingLabel}.`, false);
-      return;
-    }
-
-    const capLv = Math.min(100, player.trainerLevel);
-    const targetLv = Math.min(capLv, step.targetLv ?? capLv);
-    const useCandies = Math.max(0, targetLv - targetMon.lv);
-    const fusionCandies = step.fusionCandies ?? 0;
-    const fusionGold = step.fusionGold ?? 0;
-    const totalCandiesNeeded = useCandies + fusionCandies;
-    const missingCandies = Math.max(0, totalCandiesNeeded - player.rareCandies);
-    const goldCost = missingCandies * 2500 + fusionGold;
-
-    if (goldCost > 0 && player.gold < goldCost) {
-      showToast(
-        `Ouro insuficiente: precisa de ${goldCost.toLocaleString("pt-BR")} PG${missingCandies > 0 ? ` (${missingCandies} candies)` : ""}${fusionGold > 0 ? ` + ${fusionGold.toLocaleString("pt-BR")} PG fusão` : ""}, você tem ${player.gold.toLocaleString("pt-BR")} PG.`,
-        false
-      );
-      return;
-    }
-
-    const evolveChain =
-      step.evolveChain && step.evolveChain.length > 0
-        ? step.evolveChain
-        : step.toSpeciesId && step.toSpeciesId !== targetMon.sp
-          ? [step.toSpeciesId]
-          : [];
-
-    if (player.source === "live" && inExt) {
-      const res = await sendLiveCommand({
-        kind: "execute-upgrade",
-        uid: targetMon.uid,
-        fuseCopyUid: typeof step.fodderUid === "number" ? step.fodderUid : undefined,
-        buyCandies: missingCandies > 0 ? missingCandies : undefined,
-        useCandies: useCandies > 0 ? useCandies : undefined,
-        targetLv,
-        evolveChain: evolveChain.length > 0 ? evolveChain : undefined,
-        requiredStones: step.requiredStones,
-        equipPartyUids: step.recommendedTeamUids,
-        equipLeadUid: step.recommendedLeadUid,
-        huntId: step.targetHuntId,
-      });
-      showToast(res.message, res.ok);
-      return;
-    }
-
-    // Demo / local preview mode execution
-    const all = [...player.party, ...player.box]
-      .filter((m) => step.fodderUid == null || m.uid !== step.fodderUid)
-      .map((m) => {
-        if (m.uid !== targetMon.uid) return m;
-        const nextSp = evolveChain[evolveChain.length - 1] ?? m.sp;
-        return {
-          ...m,
-          sp: nextSp,
-          lv: Math.max(m.lv, targetLv),
-          fu: (m.fu ?? 0) + (step.fodderUid != null ? 1 : 0),
-          gb: nextSp !== m.sp ? undefined : m.gb,
-          og: nextSp !== m.sp ? undefined : m.og,
-          gr: nextSp !== m.sp ? undefined : m.gr,
-        };
-      });
-    const uids = step.recommendedTeamUids?.length ? step.recommendedTeamUids : player.party.map((m) => m.uid);
-    const uidSet = new Set(uids);
-    applyLocalPlayer({
-      ...player,
-      party: uids.map((id) => all.find((m) => m.uid === id)).filter((m): m is PokeMon => Boolean(m)),
-      box: all.filter((m) => !uidSet.has(m.uid)),
-      activeUid: step.recommendedLeadUid ?? player.activeUid,
-      currentHuntId: step.targetHuntId || player.currentHuntId,
-      rareCandies: Math.max(0, player.rareCandies + missingCandies - totalCandiesNeeded),
-      gold: Math.max(0, player.gold - goldCost),
-    });
-    showToast(`Demo: ${step.title} executado e equipado em ${step.targetHuntName}!`);
-  };
-
-  const handleAdviceAction = async (item: ActionableAdvice) => {
+  // Strictly read-only navigation inside the analyzer (never sends game actions!)
+  const handleAdviceAction = (item: ActionableAdvice) => {
     const payload = item.actionPayload;
     if (!payload) return;
 
-    if (payload.kind === "execute-upgrade" && payload.upgradeStep) {
-      await handleExecuteUpgrade(payload.upgradeStep);
-      return;
-    }
-    if (payload.kind === "equip-hunt" && payload.huntId) {
-      const target =
-        autoAnalyses.find((a) => a.hunt.id === payload.huntId) ??
-        (HUNT_MAP.has(payload.huntId)
-          ? analyzeSingleHunt(HUNT_MAP.get(payload.huntId)!, simPlayer, goal, benchPolicy, autoAnalyses)
-          : null);
-      if (target) await handleEquipAndGo(target);
-      return;
-    }
-    if (payload.kind === "equip-team" && payload.huntId) {
-      const target =
-        autoAnalyses.find((a) => a.hunt.id === payload.huntId) ??
-        (HUNT_MAP.has(payload.huntId)
-          ? analyzeSingleHunt(HUNT_MAP.get(payload.huntId)!, simPlayer, goal, benchPolicy, autoAnalyses)
-          : null);
-      if (target) await handleEquipTeamOnly(target);
-      return;
-    }
-    if (payload.kind === "apply-moves" && payload.huntId) {
-      const target = autoAnalyses.find((a) => a.hunt.id === payload.huntId) ?? autoAnalyses[0];
-      if (target) await handleApplyMoves(target);
-      return;
-    }
-    if (payload.kind === "apply-potions") {
-      await handleApplyPotions(autoAnalyses[0] ?? activeAnalysis);
-      return;
-    }
-    if (payload.kind === "apply-bolas") {
-      const rules =
-        payload.ballRules ?? evaluateBalls(player, autoAnalyses[0] ?? activeAnalysis).recommendedPreset.rules;
-      await handleApplyBolas(rules, "Preset seguro");
-      return;
-    }
-    if (payload.kind === "evolve-mon" && typeof payload.monUid === "number" && payload.toSpeciesId) {
-      const reqStone = getRequiredEvolutionStone(payload.toSpeciesId);
-      const stoneCheck = checkRequiredStones(reqStone ? [reqStone] : [], player.pedras);
-      if (!stoneCheck.ok) {
-        const missingLabel = stoneCheck.missing.map((k) => STONE_LABEL_PT[k] ?? k).join(", ");
-        showToast(`Falta item de evolução: ${missingLabel}.`, false);
-        return;
-      }
-      if (player.source === "live" && inExt) {
-        const res = await sendLiveCommand({
-          kind: "execute-upgrade",
-          uid: payload.monUid,
-          evolveChain: [payload.toSpeciesId],
-          requiredStones: reqStone ? [reqStone] : undefined,
-        });
-        showToast(res.message, res.ok);
-        return;
-      }
-      const nextSp = payload.toSpeciesId;
-      const updateList = (list: PokeMon[]) =>
-        list.map((m) =>
-          m.uid === payload.monUid ? { ...m, sp: nextSp, gb: undefined, og: undefined, gr: undefined } : m
-        );
-      applyLocalPlayer({
-        ...player,
-        party: updateList(player.party),
-        box: updateList(player.box),
-      });
-      showToast(`Demo: evoluído para ${getSpecies(nextSp).name}!`);
-      return;
-    }
-    if (payload.kind === "fuse-mon" && typeof payload.monUid === "number" && typeof payload.copyUid === "number") {
-      if (player.source === "live" && inExt) {
-        const res = await sendLiveCommand({
-          kind: "execute-upgrade",
-          uid: payload.monUid,
-          fuseCopyUid: payload.copyUid,
-        });
-        showToast(res.message, res.ok);
-        return;
-      }
-      const bump = (list: PokeMon[]) =>
-        list
-          .filter((m) => m.uid !== payload.copyUid)
-          .map((m) => (m.uid === payload.monUid ? { ...m, fu: (m.fu ?? 0) + 1 } : m));
-      applyLocalPlayer({ ...player, party: bump(player.party), box: bump(player.box) });
-      showToast("Demo: fusão aplicada!");
-      return;
-    }
     if (payload.kind === "open-progress") {
       setTab("progress");
-    } else if (payload.huntId) {
+      return;
+    }
+    if (payload.kind === "execute-upgrade" && payload.upgradeStep) {
+      setPinnedLeadUid(null);
+      setSelectedHuntId(payload.upgradeStep.targetHuntId);
+      setTab("hunts");
+      return;
+    }
+    if (payload.huntId) {
+      setPinnedLeadUid(null);
       setSelectedHuntId(payload.huntId);
       setTab("hunts");
-    } else if (payload.monUid) {
+      return;
+    }
+    if (payload.monUid) {
       setSelectedMonUid(payload.monUid);
       setRosterSheetSeq((n) => n + 1);
       setTab("roster");
+      return;
+    }
+    if (payload.kind === "apply-potions" || payload.kind === "apply-bolas") {
+      setTab("hunts");
     }
   };
 
@@ -1162,7 +761,7 @@ export function App() {
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               onClick={() => setConnectOpen(true)}
-              title="Conectar ao jogo / Compartilhar / JSON"
+              title="100% somente leitura (sem automação) · Conectar / Compartilhar / JSON"
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold transition ${
                 player.source === "live"
                   ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
@@ -1180,7 +779,11 @@ export function App() {
               />
               {!inExt && <Plug className="h-3 w-3" />}
               <span className="hidden md:inline">
-                {player.source === "live" ? "Ao vivo" : player.source === "import" ? "JSON" : "Demo"}
+                {player.source === "live"
+                  ? "Ao vivo · Leitura"
+                  : player.source === "import"
+                    ? "JSON"
+                    : "Demo"}
               </span>
             </button>
 
@@ -1308,13 +911,6 @@ export function App() {
                 onBenchPolicyChange={setBenchPolicy}
                 showAllHunts={showAllHunts}
                 onToggleShowAll={setShowAllHunts}
-                onEquipAndGo={handleEquipAndGo}
-                onEquipTeamOnly={handleEquipTeamOnly}
-                onApplyMoves={handleApplyMoves}
-                onApplyAutoSwitch={handleApplyAutoSwitch}
-                onApplyPotions={handleApplyPotions}
-                onApplyBolas={handleApplyBolas}
-                onSetOfflineHunt={handleSetOfflineHunt}
                 onOpenPlanTab={() => setTab("advisor")}
               />
             )}
@@ -1323,13 +919,11 @@ export function App() {
               <Suspense fallback={<LazyFallback />}>
                 <RosterView
                   roster={roster}
-                  player={player}
                   trainerLevel={player.trainerLevel}
                   recentLevelUps={recentLevelUps}
                   selectedMonUid={selectedMonUid}
                   openSheetSeq={rosterSheetSeq}
                   onSelectMon={setSelectedMonUid}
-                  onPokeOp={handlePokeOp}
                   onOpenHunt={(huntId) => {
                     setPinnedLeadUid(null);
                     setSelectedHuntId(huntId);
@@ -1355,9 +949,6 @@ export function App() {
                   liveMeta={liveMeta}
                   inExt={inExt}
                   onFetchPlacar={handleFetchPlacar}
-                  onFetchBoards={handleFetchBoards}
-                  onFetchMarketQuotes={handleFetchMarketQuotes}
-                  onEquipCounterTeam={handleEquipGymTeam}
                   onSelectHunt={(huntId) => {
                     setPinnedLeadUid(null);
                     setSelectedHuntId(huntId);
@@ -1374,11 +965,7 @@ export function App() {
 
             {tab === "progress" && (
               <Suspense fallback={<LazyFallback />}>
-                <ProgressView
-                  player={player}
-                  onEquipGymTeam={handleEquipGymTeam}
-                  onPokeOp={handlePokeOp}
-                />
+                <ProgressView player={player} />
               </Suspense>
             )}
 
@@ -1390,7 +977,6 @@ export function App() {
                   advice={advice}
                   hyperPlan={hyperPlan}
                   onAction={handleAdviceAction}
-                  onExecuteUpgrade={handleExecuteUpgrade}
                   onSelectHunt={(huntId) => {
                     setPinnedLeadUid(null);
                     setSelectedHuntId(huntId);

@@ -7,7 +7,6 @@ import {
   CheckCircle2,
   CircleDot,
   Clock,
-  Flame,
   HeartPulse,
   Lock,
   Moon,
@@ -19,7 +18,7 @@ import {
   Unlock,
   Zap,
 } from "lucide-react";
-import { evaluateBalls } from "../engine/ballAdvisor";
+import { BALL_META, evaluateBalls, formatBallRuleSummary } from "../engine/ballAdvisor";
 import {
   HUNT_MAP,
   SPECIES_MAP,
@@ -33,7 +32,6 @@ import {
 } from "../engine/pokehuntMath";
 import { POTION_META, evaluatePotions } from "../engine/progression";
 import type {
-  BallRule,
   BenchPolicy,
   HuntAnalysis,
   HyperXpPlan,
@@ -69,13 +67,6 @@ interface Props {
   onBenchPolicyChange: (policy: BenchPolicy) => void;
   showAllHunts: boolean;
   onToggleShowAll: (show: boolean) => void;
-  onEquipAndGo: (analysis: HuntAnalysis) => void;
-  onEquipTeamOnly: (analysis: HuntAnalysis) => void;
-  onApplyMoves: (analysis: HuntAnalysis) => void;
-  onApplyAutoSwitch: (analysis: HuntAnalysis) => void;
-  onApplyPotions: (analysis?: HuntAnalysis | null) => void;
-  onApplyBolas: (rules: BallRule[], label?: string) => Promise<void> | void;
-  onSetOfflineHunt: (huntId: string) => Promise<void> | void;
   onOpenPlanTab: () => void;
 }
 
@@ -159,13 +150,6 @@ export const HuntView: React.FC<Props> = ({
   onBenchPolicyChange,
   showAllHunts,
   onToggleShowAll,
-  onEquipAndGo,
-  onEquipTeamOnly,
-  onApplyMoves,
-  onApplyAutoSwitch,
-  onApplyPotions,
-  onApplyBolas,
-  onSetOfflineHunt,
   onOpenPlanTab,
 }) => {
   const [browsingList, setBrowsingList] = useState(false);
@@ -173,9 +157,6 @@ export const HuntView: React.FC<Props> = ({
   const [moodFilter, setMoodFilter] = useState("all");
   const [listLimit, setListLimit] = useState(80);
   const [footerTab, setFooterTab] = useState<"moves" | "potions" | "bolas" | "spawns">("moves");
-  const [confirmBallPresetId, setConfirmBallPresetId] = useState<string | null>(null);
-  const [busyBalls, setBusyBalls] = useState(false);
-  const [busyOffline, setBusyOffline] = useState(false);
 
   const potionAudit = useMemo(
     () => evaluatePotions(player, activeAnalysis),
@@ -605,83 +586,78 @@ export const HuntView: React.FC<Props> = ({
     ? HUNT_MAP.get(player.offlineHuntId)?.name ?? player.offlineHuntId
     : "nenhuma";
 
-  const handleApplyBallPreset = async (preset: (typeof ballAudit.presets)[number]) => {
-    if (busyBalls) return;
-    if (preset.activatesPaidBalls && confirmBallPresetId !== preset.id) {
-      setConfirmBallPresetId(preset.id);
-      return;
-    }
-    setConfirmBallPresetId(null);
-    setBusyBalls(true);
-    try {
-      await onApplyBolas(preset.rules, preset.label);
-    } finally {
-      setBusyBalls(false);
-    }
-  };
-
   const renderActionBar = (promoted = false) => (
     <div
-      className={`flex flex-wrap items-center gap-2 ${
+      className={`flex flex-wrap items-center justify-between gap-2.5 ${
         promoted
           ? "mt-4 rounded-xl border border-blue-100 bg-blue-50/50 p-3"
           : "mt-5 border-t border-slate-100 pt-4"
       }`}
     >
-      <button
-        onClick={() => onEquipAndGo(activeAnalysis)}
-        className="inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-blue-700 active:scale-[0.99]"
-      >
-        <Flame className="h-3.5 w-3.5" />
-        Equipar e ir pra lá
-      </button>
+      <div className="min-w-[220px] flex-1">
+        <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-extrabold text-slate-700">
+          <span className="inline-flex items-center gap-1 rounded-md bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+            <ShieldCheck className="h-3 w-3" />
+            Guia manual (somente leitura)
+          </span>
+          <span>
+            {teamDiff.sameTeam && teamDiff.sameLead && hunt.id === player.currentHuntId
+              ? "Tudo certo no jogo!"
+              : `Como montar em ${hunt.name}:`}
+          </span>
+        </div>
+        <p className="mt-1 text-xs leading-snug text-slate-600">{diffSentence}</p>
+      </div>
 
-      <button
-        onClick={() => onEquipTeamOnly(activeAnalysis)}
-        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-bold text-slate-800 transition hover:bg-slate-50 active:scale-[0.99]"
-      >
-        Só trocar o time
-      </button>
+      <div className="flex flex-wrap items-center gap-1.5">
+        {activeAnalysis.movesOutOfSync && (
+          <button
+            onClick={() => setFooterTab("moves")}
+            className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-bold text-blue-700 transition hover:bg-blue-100"
+          >
+            <Swords className="h-3.5 w-3.5" />
+            Ver ordem de golpes
+          </button>
+        )}
 
-      <button
-        onClick={() => onApplyAutoSwitch(activeAnalysis)}
-        title="Envia regra de Auto-Switch (troca para o reserva mais forte se HP ≤ 28%)"
-        className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
-      >
-        <Repeat className="h-3.5 w-3.5 text-indigo-600" />
-        Auto-Switch
-      </button>
+        {potionAudit.needsAdjustment && (
+          <button
+            onClick={() => setFooterTab("potions")}
+            title={potionAudit.recommendedSummary}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xs transition ${
+              potionAudit.status === "critico"
+                ? "bg-rose-600 hover:bg-rose-700"
+                : "bg-amber-600 hover:bg-amber-700"
+            }`}
+          >
+            <HeartPulse className="h-3.5 w-3.5" />
+            Ver ajuste de Poções ({potionAudit.issues.length || 1})
+          </button>
+        )}
 
-      {potionAudit.needsAdjustment && (
-        <button
-          onClick={() => onApplyPotions(activeAnalysis)}
-          title={potionAudit.recommendedSummary}
-          className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-2 text-xs font-bold text-white shadow-xs transition ${
-            potionAudit.status === "critico"
-              ? "bg-rose-600 hover:bg-rose-700"
-              : "bg-amber-600 hover:bg-amber-700"
-          }`}
+        {ballAudit.issues.length > 0 && (
+          <button
+            onClick={() => setFooterTab("bolas")}
+            title="Ver receita recomendada para a barra de Pokébolas"
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition ${
+              ballAudit.status === "critico"
+                ? "bg-rose-600 text-white hover:bg-rose-700"
+                : "border border-amber-200 bg-amber-50 text-amber-900 hover:bg-amber-100"
+            }`}
+          >
+            <CircleDot className="h-3.5 w-3.5" />
+            Ver Pokébolas ({ballAudit.issues.length})
+          </button>
+        )}
+
+        <span
+          title="Dica de segurança: configure Auto-Switch no jogo para trocar para o reserva mais forte se HP ≤ 28%"
+          className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1.5 text-[11px] font-semibold text-slate-600"
         >
-          <HeartPulse className="h-3.5 w-3.5" />
-          Poções ({potionAudit.issues.length || 1})
-        </button>
-      )}
-
-      {ballAudit.status === "critico" && (
-        <button
-          onClick={() => setFooterTab("bolas")}
-          title="Ver alertas críticos na barra de Pokébolas"
-          className="inline-flex items-center gap-1.5 rounded-lg bg-rose-600 px-2.5 py-2 text-xs font-bold text-white shadow-xs transition hover:bg-rose-700"
-        >
-          <CircleDot className="h-3.5 w-3.5" />
-          Pokébolas ({ballAudit.issues.length})
-        </button>
-      )}
-
-      {/* F8B: Clean full-width wrap on narrow 560px dock instead of squished 1-word column */}
-      <p className="basis-full text-xs leading-snug text-slate-600 sm:basis-auto sm:min-w-[220px] sm:flex-1">
-        {diffSentence}
-      </p>
+          <Repeat className="h-3.5 w-3.5 text-indigo-600" />
+          Dica Auto-Switch: HP ≤ 28%
+        </span>
+      </div>
     </div>
   );
 
@@ -865,31 +841,17 @@ export const HuntView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* P5: OFFLINE HUNT 1-CLICK SYNC BANNER */}
+      {/* OFFLINE HUNT READ-ONLY AFK TIP */}
       {offlineMismatch && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-indigo-200/80 bg-indigo-50/60 px-3.5 py-2 text-xs text-indigo-950">
           <div className="flex items-center gap-2">
             <Moon className="h-3.5 w-3.5 shrink-0 text-indigo-600" />
             <span>
-              <strong>Caçada Offline:</strong> hoje em <strong>{offlineCurrentName}</strong> →
-              melhor p/ AFK é <strong>{offlineTarget.hunt.name}</strong> (≈{" "}
+              <strong>Dica Caçada Offline:</strong> hoje em <strong>{offlineCurrentName}</strong> →
+              antes de sair do jogo, troque no PokéHunt para <strong>{offlineTarget.hunt.name}</strong> (≈{" "}
               {formatXpCompact(offlineTarget.trainerXpPerHour)}/h).
             </span>
           </div>
-          <button
-            disabled={busyOffline}
-            onClick={async () => {
-              setBusyOffline(true);
-              try {
-                await onSetOfflineHunt(offlineTarget.hunt.id);
-              } finally {
-                setBusyOffline(false);
-              }
-            }}
-            className="shrink-0 rounded-lg bg-indigo-600 px-3 py-1 text-[11px] font-bold text-white transition hover:bg-indigo-700 disabled:opacity-50"
-          >
-            {busyOffline ? "Sincronizando..." : "Sincronizar Caçada Offline"}
-          </button>
         </div>
       )}
 
@@ -1539,31 +1501,20 @@ export const HuntView: React.FC<Props> = ({
             </div>
 
             {footerTab === "moves" && (
-              <button
-                onClick={() => onApplyMoves(activeAnalysis)}
-                className="relative inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
-              >
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-slate-500">
                 {activeAnalysis.movesOutOfSync && (
                   <span className="h-2 w-2 rounded-full bg-amber-500" />
                 )}
-                Aplicar só os golpes
-              </button>
+                {activeAnalysis.movesOutOfSync
+                  ? "Ordem atual diferente — ajuste na barra de golpes do titular no jogo"
+                  : "Ordem recomendada na barra de golpes do titular"}
+              </span>
             )}
 
             {footerTab === "potions" && (
-              <button
-                onClick={() => onApplyPotions(activeAnalysis)}
-                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition ${
-                  potionAudit.needsAdjustment
-                    ? "bg-emerald-600 text-white hover:bg-emerald-700"
-                    : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-                }`}
-              >
-                <HeartPulse className="h-3.5 w-3.5" />
-                {potionAudit.needsAdjustment
-                  ? "Aplicar ajuste ideal no jogo"
-                  : "Reaplicar preset ideal"}
-              </button>
+              <span className="text-[11px] font-semibold text-slate-500">
+                Reproduza os 3 slots abaixo (Esq → Dir) na barra de poções do jogo
+              </span>
             )}
           </div>
 
@@ -1808,59 +1759,55 @@ export const HuntView: React.FC<Props> = ({
                 </div>
               )}
 
-              {/* 3 Safe Presets */}
+              {/* 3 Safe Preset Recipes (Read-Only Manual Configuration Guide) */}
               <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-                {ballAudit.presets.map((preset) => {
-                  const awaitingConfirm = confirmBallPresetId === preset.id;
-                  return (
-                    <div
-                      key={preset.id}
-                      className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3 shadow-2xs"
-                    >
-                      <div>
-                        <div className="flex items-center justify-between gap-1">
-                          <span className="text-xs font-extrabold text-slate-900">
-                            {preset.label}
+                {ballAudit.presets.map((preset) => (
+                  <div
+                    key={preset.id}
+                    className="flex flex-col justify-between rounded-xl border border-slate-200 bg-white p-3 shadow-2xs"
+                  >
+                    <div>
+                      <div className="flex items-center justify-between gap-1">
+                        <span className="text-xs font-extrabold text-slate-900">
+                          {preset.label}
+                        </span>
+                        {preset.activatesPaidBalls ? (
+                          <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
+                            Usa PG
                           </span>
-                          {preset.activatesPaidBalls && (
-                            <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-800">
-                              Usa PG
-                            </span>
-                          )}
-                        </div>
-                        <p className="mt-1 text-[11px] leading-snug text-slate-600">
-                          {preset.description}
-                        </p>
-                      </div>
-
-                      <div className="mt-3 flex items-center gap-1.5">
-                        <button
-                          disabled={busyBalls}
-                          onClick={() => handleApplyBallPreset(preset)}
-                          className={`flex-1 rounded-lg px-2.5 py-1.5 text-[11px] font-bold transition disabled:opacity-50 ${
-                            awaitingConfirm
-                              ? "bg-amber-600 text-white hover:bg-amber-700"
-                              : "bg-slate-900 text-white hover:bg-slate-800"
-                          }`}
-                        >
-                          {busyBalls
-                            ? "Aplicando..."
-                            : awaitingConfirm
-                              ? "Confirmar gasto de bolas?"
-                              : "Aplicar preset"}
-                        </button>
-                        {awaitingConfirm && (
-                          <button
-                            onClick={() => setConfirmBallPresetId(null)}
-                            className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-[11px] font-bold text-slate-600 hover:bg-slate-50"
-                          >
-                            Não
-                          </button>
+                        ) : (
+                          <span className="rounded bg-emerald-100 px-1.5 py-0.5 text-[9px] font-bold text-emerald-800">
+                            0 PG
+                          </span>
                         )}
                       </div>
+                      <p className="mt-1 text-[11px] leading-snug text-slate-600">
+                        {preset.description}
+                      </p>
                     </div>
-                  );
-                })}
+
+                    <div className="mt-2.5 space-y-1 border-t border-slate-100 pt-2 text-[10px]">
+                      {preset.rules.slice(0, 3).map((r, idx) => (
+                        <div
+                          key={r.bola}
+                          className="flex items-center justify-between gap-1.5 rounded bg-slate-50 px-2 py-1"
+                        >
+                          <span className="font-bold text-slate-700">
+                            {idx + 1}. {BALL_META[r.bola].name}
+                          </span>
+                          <span
+                            className={`truncate font-semibold ${
+                              r.on ? "text-blue-700" : "text-slate-400"
+                            }`}
+                            title={formatBallRuleSummary(r)}
+                          >
+                            {formatBallRuleSummary(r)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
               </div>
             </div>
           ) : (

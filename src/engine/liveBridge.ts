@@ -1,4 +1,4 @@
-import type { MarketQueryKey, PlacarCategory } from "./liveMetaTypes";
+import type { PlacarCategory } from "./liveMetaTypes";
 import type {
   BallId,
   BallRule,
@@ -7,7 +7,6 @@ import type {
   EvolutionStoneKey,
   EvolutionStoneMap,
   LiveSessionStats,
-  MoveRule,
   PlayerState,
   PokeMon,
   PotionRule,
@@ -389,33 +388,8 @@ export interface LiveActionResult {
 }
 
 export type LiveCommand =
-  | { kind: "equip-and-hunt"; huntId: string; uids: number[]; leadUid: number; moveRules?: MoveRule[]; inHuntNow: boolean }
-  | { kind: "equip-team"; uids: number[]; leadUid: number; moveRules?: MoveRule[] }
-  | { kind: "apply-moves"; leadUid: number; moveRules: MoveRule[] }
-  | { kind: "apply-eq"; eq: EqRule[] }
-  | { kind: "apply-potions"; pocoes: PotionRule[] }
-  | { kind: "apply-bolas"; bolas: BallRule[] }
-  | { kind: "set-offline-hunt"; hunt: string }
-  | {
-      kind: "execute-upgrade";
-      uid: number;
-      fuseCopyUid?: number;
-      buyCandies?: number;
-      useCandies?: number;
-      targetLv?: number;
-      evolveChain?: string[];
-      requiredStones?: EvolutionStoneKey[];
-      equipPartyUids?: number[];
-      equipLeadUid?: number;
-      moveRules?: MoveRule[];
-      huntId?: string;
-    }
-  | { kind: "poke-op"; action: Record<string, unknown> }
   | { kind: "request-snapshot" }
   | { kind: "fetch-placar"; cats?: PlacarCategory[] }
-  | { kind: "fetch-boards" }
-  | { kind: "fetch-market-quotes"; keys: MarketQueryKey[] }
-  | { kind: "cancel-market-quotes" }
   | { kind: "reload-app"; version: string }
   | { kind: "close-drawer" }
   | { kind: "toggle-dock" };
@@ -425,7 +399,7 @@ export function sendLiveCommand(command: LiveCommand): Promise<LiveActionResult>
     if (!isRunningInExtension()) {
       resolve({
         ok: false,
-        message: "Abra pelo botão Analisador dentro de pokehunt.com.br/game (via Extensão) para aplicar direto no jogo.",
+        message: "Abra pelo botão Analisador dentro de pokehunt.com.br/game para sincronizar ao vivo.",
       });
       return;
     }
@@ -437,12 +411,7 @@ export function sendLiveCommand(command: LiveCommand): Promise<LiveActionResult>
     }
 
     const reqId = `req_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
-    const timeoutMs =
-      command.kind === "execute-upgrade"
-        ? 25_000
-        : command.kind === "fetch-placar" || command.kind === "fetch-market-quotes"
-          ? 12_000
-          : 4_000;
+    const timeoutMs = command.kind === "fetch-placar" ? 12_000 : 4_000;
     const timer = window.setTimeout(() => {
       window.removeEventListener("message", handler);
       resolve({ ok: false, message: "Sem resposta da aba do PokéHunt. Verifique se você está logado no jogo." });
@@ -454,7 +423,7 @@ export function sendLiveCommand(command: LiveCommand): Promise<LiveActionResult>
         window.removeEventListener("message", handler);
         resolve({
           ok: Boolean(ev.data.ok),
-          message: ev.data.message || (ev.data.ok ? "Comando enviado ao jogo!" : "Falha ao enviar comando."),
+          message: ev.data.message || (ev.data.ok ? "Sincronizado!" : "Falha na sincronização."),
         });
       }
     };

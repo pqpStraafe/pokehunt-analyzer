@@ -249,12 +249,12 @@ export function generateActionableAdvice(
       priority: topIssue.severity === "alta" ? "alta" : "média",
       title: `Ajustar Poções: ${topIssue.title}`,
       description: `${topIssue.detail} Preset ideal: ${potionAudit.recommendedSummary}.`,
-      impactBadge: potionAudit.issues.length > 1 ? `${potionAudit.issues.length} ajustes` : "1-clique",
+      impactBadge: potionAudit.issues.length > 1 ? `${potionAudit.issues.length} ajustes` : "1 ajuste",
       actionPayload: { kind: "apply-potions" },
     });
   }
 
-  // 3. Live Ball Audit & Negative Profit Fix (1-click `{ op: "bolas", bolas }`!)
+  // 3. Live Ball Audit & Negative Profit Fix (read-only manual recipe advice)
   const ballAudit = evaluateBalls(player, bestHunt);
   const econ = evaluateEconomy(player, bestHunt);
   if (ballAudit.hasLiveData && ballAudit.issues.length > 0) {
@@ -264,8 +264,8 @@ export function generateActionableAdvice(
       category: "economia",
       priority: topBallIssue.severity === "alta" ? "alta" : "média",
       title: `Corrigir Pokébolas: ${topBallIssue.title}`,
-      description: `${topBallIssue.detail} Preset recomendado: ${ballAudit.recommendedPreset.description}`,
-      impactBadge: ballAudit.issues.length > 1 ? `${ballAudit.issues.length} ajustes` : "1-clique",
+      description: `${topBallIssue.detail} Receita recomendada: ${ballAudit.recommendedPreset.description}`,
+      impactBadge: ballAudit.issues.length > 1 ? `${ballAudit.issues.length} ajustes` : "1 ajuste",
       actionPayload: {
         kind: "apply-bolas",
         ballRules: ballAudit.recommendedPreset.rules,
@@ -277,7 +277,7 @@ export function generateActionableAdvice(
       category: "economia",
       priority: "alta",
       title: `Você está perdendo ${Math.abs(Math.round((player.liveSession.profitPerHour / 1000) * 10) / 10)} mil PG/h nas Pokébolas/Poções!`,
-      description: `Great Ball (45 PG) dá prejuízo em Tier D/C e Ultra Ball (200 PG) dá prejuízo abaixo de A/Shiny. Aplique o preset Lucro Máximo (Ultra A+/Shiny → Great B+/Nova → Free 0 PG).`,
+      description: `Great Ball (45 PG) dá prejuízo em Tier D/C e Ultra Ball (200 PG) dá prejuízo abaixo de A/Shiny. Configure no jogo o preset Lucro Máximo (Ultra A+/Shiny → Great B+/Nova → Free 0 PG).`,
       impactBadge: `Lucro +${Math.round(econ.estOptimalProfitPerHour / 1000)}k/h`,
       actionPayload: {
         kind: "apply-bolas",

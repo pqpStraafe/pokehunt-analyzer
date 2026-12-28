@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useMemo, useState } from "react";
 import {
   ArrowRight,
   Award,
@@ -7,13 +7,11 @@ import {
   Compass,
   GitMerge,
   Layers,
-  Loader2,
   Map,
   Sparkles,
   Swords,
   TrendingUp,
   TreePine,
-  Zap,
 } from "lucide-react";
 import { STONE_LABEL_PT, checkRequiredStones, getSpriteUrl } from "../engine/pokehuntMath";
 import { buildLevelingRoadmap, evaluateEconomy } from "../engine/progression";
@@ -22,7 +20,6 @@ import type {
   AdviceCategory,
   HuntAnalysis,
   HyperXpPlan,
-  HyperXpStep,
   PlayerState,
 } from "../engine/types";
 import { formatInt, formatPct, formatXpCompact } from "../utils/format";
@@ -32,8 +29,7 @@ interface Props {
   analyses: HuntAnalysis[];
   advice: ActionableAdvice[];
   hyperPlan: HyperXpPlan;
-  onAction: (item: ActionableAdvice) => Promise<void> | void;
-  onExecuteUpgrade: (step: HyperXpStep) => Promise<void>;
+  onAction: (item: ActionableAdvice) => void;
   onSelectHunt: (huntId: string) => void;
   onOpenPokemon: (uid: number) => void;
   onSimulateMon: (uid: number, huntId?: string) => void;
@@ -63,41 +59,11 @@ export const AdvisorView: React.FC<Props> = ({
   advice,
   hyperPlan,
   onAction,
-  onExecuteUpgrade,
   onSelectHunt,
   onOpenPokemon,
   onSimulateMon,
 }) => {
   const [section, setSection] = useState<PlanSection>("all");
-  const [confirmId, setConfirmId] = useState<string | null>(null);
-  const [busyId, setBusyId] = useState<string | null>(null);
-  const confirmTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
-    };
-  }, []);
-
-  const armConfirm = (id: string) => {
-    if (confirmTimerRef.current !== null) window.clearTimeout(confirmTimerRef.current);
-    setConfirmId(id);
-    confirmTimerRef.current = window.setTimeout(() => {
-      setConfirmId(null);
-      confirmTimerRef.current = null;
-    }, 6500);
-  };
-
-  const runWithBusy = async (id: string, fn: () => Promise<void> | void) => {
-    if (busyId !== null) return;
-    setConfirmId(null);
-    setBusyId(id);
-    try {
-      await fn();
-    } finally {
-      setBusyId(null);
-    }
-  };
 
   const econ = useMemo(() => evaluateEconomy(player, analyses[0]), [player, analyses]);
   const roadmap = useMemo(() => buildLevelingRoadmap(player, analyses), [player, analyses]);
@@ -196,230 +162,78 @@ export const AdvisorView: React.FC<Props> = ({
 
                   {item.actionPayload && (() => {
                     const p = item.actionPayload!;
-                    const isBusy = busyId === item.id;
-                    const isConfirming = confirmId === item.id;
 
-                    // Direct executable actions in-game!
                     if (p.kind === "execute-upgrade" && p.upgradeStep) {
                       const up = p.upgradeStep;
                       const missing = Math.max(0, up.candiesNeeded - player.rareCandies);
                       const goldCost = missing * 2500 + (up.fusionGold ?? 0);
                       const canAfford = player.gold >= goldCost;
                       const stoneCheck = checkRequiredStones(up.requiredStones ?? [], player.pedras);
-                      const isEvolving = Boolean(up.toSpeciesId && up.toSpeciesId !== up.fromSpeciesId);
-                      // Always 2-click confirm any resource spend OR irreversible evolution/fusion!
-                      const needsConfirm =
-                        up.candiesNeeded > 0 ||
-                        up.fodderUid != null ||
-                        isEvolving ||
-                        Boolean(up.needsToken || up.needsStone);
-                      const costSummary = [
-                        up.candiesNeeded > 0
-                          ? goldCost > 0
-                            ? `${up.candiesNeeded} candies (${formatInt(goldCost)} PG)`
-                            : `${up.candiesNeeded} candies`
-                          : null,
-                        up.fodderUid != null ? "Fusão" : null,
-                        isEvolving ? "Evoluir" : null,
-                      ]
-                        .filter(Boolean)
-                        .join(" + ");
 
                       return (
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
-                          <button
-                            disabled={busyId !== null || !canAfford || !stoneCheck.ok}
-                            onClick={() => {
-                              if (needsConfirm && !isConfirming) {
-                                armConfirm(item.id);
-                              } else {
-                                runWithBusy(item.id, () => onAction(item));
-                              }
-                            }}
-                            title={
-                              !stoneCheck.ok
-                                ? `Falta ${stoneCheck.missing.map((s) => STONE_LABEL_PT[s]).join(", ")}`
-                                : !canAfford
-                                  ? `Faltam ${formatInt(goldCost - player.gold)} PG`
-                                  : undefined
-                            }
-                            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-45 ${
-                              isConfirming
-                                ? "bg-amber-600 text-white hover:bg-amber-700"
-                                : "bg-blue-600 text-white hover:bg-blue-700"
-                            }`}
-                          >
-                            {isBusy ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                Executando no jogo...
-                              </>
-                            ) : !stoneCheck.ok ? (
-                              <>Falta {stoneCheck.missing.map((s) => STONE_LABEL_PT[s]).join(" + ")}</>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {!stoneCheck.ok ? (
+                              <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                                Falta {stoneCheck.missing.map((s) => STONE_LABEL_PT[s]).join(" + ")}
+                              </span>
                             ) : !canAfford ? (
-                              <>Faltam {formatInt(goldCost - player.gold)} PG</>
-                            ) : isConfirming ? (
-                              <>
-                                <Zap className="h-3.5 w-3.5" />
-                                Confirmar: {costSummary || "Executar"} →
-                              </>
+                              <span className="rounded-md bg-amber-50 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                                Faltam {formatInt(goldCost - player.gold)} PG
+                              </span>
                             ) : (
-                              <>
-                                <Zap className="h-3.5 w-3.5" />
-                                Fazer tudo agora
-                              </>
+                              <span className="rounded-md bg-emerald-50 px-2 py-0.5 text-[11px] font-bold text-emerald-700">
+                                Pronto p/ fazer no jogo
+                              </span>
                             )}
-                          </button>
-
-                          <button
-                            onClick={() => onSelectHunt(up.targetHuntId)}
-                            className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-blue-700"
-                          >
-                            Ver caçada
-                            <ArrowRight className="h-3 w-3" />
-                          </button>
-                        </div>
-                      );
-                    }
-
-                    if (p.kind === "evolve-mon" || p.kind === "fuse-mon") {
-                      // Both evolution (irreversible / may consume Stone/Magic Token) and fusion require 2-click confirmation!
-                      const needsConfirm = true;
-                      return (
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
-                          <button
-                            disabled={busyId !== null}
-                            onClick={() => {
-                              if (needsConfirm && !isConfirming) armConfirm(item.id);
-                              else runWithBusy(item.id, () => onAction(item));
-                            }}
-                            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold text-white transition disabled:opacity-45 ${
-                              isConfirming
-                                ? "bg-amber-600 hover:bg-amber-700"
-                                : p.kind === "evolve-mon"
-                                  ? "bg-emerald-600 hover:bg-emerald-700"
-                                  : "bg-indigo-600 hover:bg-indigo-700"
-                            }`}
-                          >
-                            {isBusy ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                Executando...
-                              </>
-                            ) : isConfirming ? (
-                              <>
-                                <Zap className="h-3.5 w-3.5" />
-                                {p.kind === "evolve-mon"
-                                  ? "Confirmar evolução irreversível →"
-                                  : "Confirmar fusão no jogo →"}
-                              </>
-                            ) : (
-                              <>
-                                <Zap className="h-3.5 w-3.5" />
-                                {p.kind === "evolve-mon" ? "Evoluir agora no jogo" : "Fundir agora no jogo"}
-                              </>
-                            )}
-                          </button>
-
-                          {typeof p.monUid === "number" && (
                             <button
-                              onClick={() => onOpenPokemon(p.monUid!)}
-                              className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-blue-700"
+                              onClick={() => onSelectHunt(up.targetHuntId)}
+                              className="inline-flex items-center gap-1 text-xs font-bold text-blue-600 hover:text-blue-700"
                             >
-                              Inspecionar
+                              Ver caçada
                               <ArrowRight className="h-3 w-3" />
+                            </button>
+                          </div>
+
+                          {up.mon && (
+                            <button
+                              onClick={() => onSimulateMon(up.mon!.uid, up.targetHuntId)}
+                              className="rounded-md bg-slate-100 px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-200"
+                            >
+                              Simular
                             </button>
                           )}
                         </div>
                       );
                     }
 
-                    if (p.kind === "apply-bolas") {
-                      return (
-                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
-                          <button
-                            disabled={busyId !== null}
-                            onClick={() => {
-                              if (!isConfirming) armConfirm(item.id);
-                              else runWithBusy(item.id, () => onAction(item));
-                            }}
-                            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold text-white transition disabled:opacity-45 ${
-                              isConfirming
-                                ? "bg-amber-600 hover:bg-amber-700"
-                                : "bg-blue-600 hover:bg-blue-700"
-                            }`}
-                          >
-                            {isBusy ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                Aplicando...
-                              </>
-                            ) : isConfirming ? (
-                              <>
-                                <Zap className="h-3.5 w-3.5" />
-                                Confirmar preset de Pokébolas →
-                              </>
-                            ) : (
-                              <>
-                                <Zap className="h-3.5 w-3.5" />
-                                Corrigir Pokébolas agora
-                              </>
-                            )}
-                          </button>
-                        </div>
-                      );
-                    }
-
-                    const isDirectBtn =
-                      p.kind === "equip-hunt" ||
-                      p.kind === "equip-team" ||
-                      p.kind === "apply-moves" ||
-                      p.kind === "apply-potions";
+                    const navLabel =
+                      p.kind === "open-progress"
+                        ? "Abrir Central de Progresso"
+                        : p.kind === "apply-potions"
+                          ? "Ver receita de Poções na Caçada"
+                          : p.kind === "apply-bolas"
+                            ? "Ver receita de Pokébolas na Caçada"
+                            : p.kind === "evolve-mon" || p.kind === "fuse-mon" || p.kind === "open-pokemon"
+                              ? "Inspecionar Pokémon"
+                              : "Ver caçada recomendada";
 
                     return (
                       <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                         <button
-                          disabled={busyId !== null}
-                          onClick={() => runWithBusy(item.id, () => onAction(item))}
-                          className={
-                            isDirectBtn
-                              ? "inline-flex items-center gap-1.5 rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-extrabold text-white transition hover:bg-blue-700 disabled:opacity-45"
-                              : "inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:text-blue-700"
-                          }
+                          onClick={() => onAction(item)}
+                          className="inline-flex items-center gap-1.5 text-xs font-bold text-blue-600 hover:text-blue-700"
                         >
-                          {isBusy ? (
-                            <>
-                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                              Aplicando...
-                            </>
-                          ) : (
-                            <>
-                              {isDirectBtn && <Zap className="h-3.5 w-3.5" />}
-                              {p.kind === "equip-hunt"
-                                ? "Equipar e ir pra lá"
-                                : p.kind === "equip-team"
-                                  ? "Equipar time agora"
-                                  : p.kind === "apply-moves"
-                                    ? "Sincronizar golpes agora"
-                                    : p.kind === "apply-potions"
-                                      ? "Ajustar poções agora"
-                                      : p.kind === "open-progress"
-                                        ? "Abrir Central de Progresso"
-                                        : p.kind === "open-pokemon"
-                                          ? "Inspecionar Pokémon"
-                                          : "Abrir caçada"}
-                              {!isDirectBtn && <ArrowRight className="h-3.5 w-3.5" />}
-                            </>
-                          )}
+                          {navLabel}
+                          <ArrowRight className="h-3.5 w-3.5" />
                         </button>
 
-                        {isDirectBtn && p.huntId && (
+                        {typeof p.monUid === "number" && p.huntId && (
                           <button
-                            onClick={() => onSelectHunt(p.huntId!)}
-                            className="inline-flex items-center gap-1 text-xs font-bold text-slate-500 hover:text-blue-700"
+                            onClick={() => onOpenPokemon(p.monUid!)}
+                            className="text-xs font-bold text-slate-500 hover:text-blue-700"
                           >
-                            Ver caçada
-                            <ArrowRight className="h-3 w-3" />
+                            Ver Pokémon →
                           </button>
                         )}
                       </div>
@@ -541,57 +355,28 @@ export const AdvisorView: React.FC<Props> = ({
 
                     <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-2.5">
                       {up.mon && (() => {
-                        const rowKey = `hyper-btn-${up.id}`;
-                        const isBusy = busyId === rowKey;
-                        const isConfirming = confirmId === rowKey;
                         const totalGoldNeeded = Math.max(0, up.candiesNeeded - player.rareCandies) * 2500 + (up.fusionGold ?? 0);
                         const canAfford = player.gold >= totalGoldNeeded;
                         const stoneCheck = checkRequiredStones(up.requiredStones ?? [], player.pedras);
-                        const isEvolving = Boolean(up.toSpeciesId && up.toSpeciesId !== up.fromSpeciesId);
-                        const needsConfirm =
-                          up.candiesNeeded > 0 ||
-                          up.fodderUid != null ||
-                          isEvolving ||
-                          Boolean(up.needsToken || up.needsStone);
                         return (
-                          <button
-                            disabled={busyId !== null || !canAfford || !stoneCheck.ok}
-                            onClick={() => {
-                              if (needsConfirm && !isConfirming) armConfirm(rowKey);
-                              else runWithBusy(rowKey, () => onExecuteUpgrade(up));
-                            }}
-                            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold text-white transition disabled:opacity-45 ${
-                              isConfirming
-                                ? "bg-amber-600 hover:bg-amber-700"
-                                : "bg-blue-600 hover:bg-blue-700"
+                          <span
+                            className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                              !stoneCheck.ok || !canAfford
+                                ? "bg-amber-50 text-amber-800"
+                                : "bg-emerald-50 text-emerald-700"
                             }`}
                           >
-                            {isBusy ? (
-                              <>
-                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                Executando...
-                              </>
-                            ) : !stoneCheck.ok ? (
-                              <>Falta {stoneCheck.missing.map((s) => STONE_LABEL_PT[s]).join("+")}</>
-                            ) : !canAfford ? (
-                              <>Ouro insuficiente</>
-                            ) : isConfirming ? (
-                              <>
-                                <Zap className="h-3.5 w-3.5" />
-                                Confirmar e executar →
-                              </>
-                            ) : (
-                              <>
-                                <Zap className="h-3.5 w-3.5" />
-                                Fazer tudo agora
-                              </>
-                            )}
-                          </button>
+                            {!stoneCheck.ok
+                              ? `Falta ${stoneCheck.missing.map((s) => STONE_LABEL_PT[s]).join(" + ")}`
+                              : !canAfford
+                                ? `Faltam ${formatInt(totalGoldNeeded - player.gold)} PG`
+                                : "Pronto p/ executar manualmente no jogo"}
+                          </span>
                         );
                       })()}
                       <button
                         onClick={() => onSelectHunt(up.targetHuntId)}
-                        className="text-xs font-bold text-slate-600 hover:text-blue-700"
+                        className="text-xs font-bold text-blue-600 hover:text-blue-700"
                       >
                         Ver {up.targetHuntName} →
                       </button>
