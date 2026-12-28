@@ -23,7 +23,7 @@ import { TIER_COLORS, formatDec, formatInt, getTypeTheme } from "../utils/format
 interface Props {
   player: PlayerState;
   onEquipGymTeam: (mons: PokeMon[], gymName: string) => void;
-  onPokeOp: (action: Record<string, unknown>, label: string) => void;
+  onPokeOp: (action: Record<string, unknown>, label: string) => Promise<void> | void;
 }
 
 type SubTab = "gyms" | "tree" | "bestiary";
@@ -33,19 +33,21 @@ export const ProgressView: React.FC<Props> = ({ player, onEquipGymTeam, onPokeOp
   const [armedBestiary, setArmedBestiary] = useState<string | null>(null);
   const [pendingKey, setPendingKey] = useState<string | null>(null);
   const armTimerRef = useRef<number | null>(null);
-  const pendTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
     return () => {
       if (armTimerRef.current !== null) window.clearTimeout(armTimerRef.current);
-      if (pendTimerRef.current !== null) window.clearTimeout(pendTimerRef.current);
     };
   }, []);
 
-  const triggerPending = (key: string) => {
+  const runOp = async (key: string, action: Record<string, unknown>, label: string) => {
+    if (pendingKey !== null) return;
     setPendingKey(key);
-    if (pendTimerRef.current !== null) window.clearTimeout(pendTimerRef.current);
-    pendTimerRef.current = window.setTimeout(() => setPendingKey(null), 2800);
+    try {
+      await onPokeOp(action, label);
+    } finally {
+      setPendingKey(null);
+    }
   };
 
   const gyms = useMemo(() => evaluateGyms(player), [player]);
@@ -383,14 +385,14 @@ export const ProgressView: React.FC<Props> = ({ player, onEquipGymTeam, onPokeOp
 
                   {rec.unlocked && tree.unspent > 0 && (
                     <button
-                      disabled={pendingKey === `arv:${rec.node.id}`}
-                      onClick={() => {
-                        triggerPending(`arv:${rec.node.id}`);
-                        onPokeOp(
+                      disabled={pendingKey !== null}
+                      onClick={() =>
+                        runOp(
+                          `arv:${rec.node.id}`,
                           { op: "arv-buy", no: rec.node.id, at: rec.currentLv },
                           `Ponto aplicado em ${rec.node.id}!`
-                        );
-                      }}
+                        )
+                      }
                       className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700 disabled:opacity-50"
                     >
                       {pendingKey === `arv:${rec.node.id}` ? "Enviando..." : "+1 ponto agora"}
@@ -481,7 +483,7 @@ export const ProgressView: React.FC<Props> = ({ player, onEquipGymTeam, onPokeOp
                       const isPending = pendingKey === bKey;
                       return (
                         <button
-                          disabled={!canAfford || isPending}
+                          disabled={!canAfford || pendingKey !== null}
                           onClick={() => {
                             if (!isArmed) {
                               setArmedBestiary(bKey);
@@ -490,8 +492,8 @@ export const ProgressView: React.FC<Props> = ({ player, onEquipGymTeam, onPokeOp
                               return;
                             }
                             setArmedBestiary(null);
-                            triggerPending(bKey);
-                            onPokeOp(
+                            runOp(
+                              bKey,
                               { op: "best-pega", sp: o.speciesId, at: o.claimedRank },
                               `Rank ${o.nextRank} de ${o.name} resgatado!`
                             );

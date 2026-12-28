@@ -15,7 +15,7 @@ import {
   TreePine,
   Zap,
 } from "lucide-react";
-import { getSpriteUrl } from "../engine/pokehuntMath";
+import { STONE_LABEL_PT, checkRequiredStones, getSpriteUrl } from "../engine/pokehuntMath";
 import { buildLevelingRoadmap, evaluateEconomy } from "../engine/progression";
 import type {
   ActionableAdvice,
@@ -203,17 +203,24 @@ export const AdvisorView: React.FC<Props> = ({
                     if (p.kind === "execute-upgrade" && p.upgradeStep) {
                       const up = p.upgradeStep;
                       const missing = Math.max(0, up.candiesNeeded - player.rareCandies);
-                      const goldCost = missing * 2500;
-                      const canAfford = missing === 0 || player.gold >= goldCost;
-                      const needsConfirm = up.candiesNeeded > 0 || up.fodderUid != null || Boolean(up.needsToken || up.needsStone);
+                      const goldCost = missing * 2500 + (up.fusionGold ?? 0);
+                      const canAfford = player.gold >= goldCost;
+                      const stoneCheck = checkRequiredStones(up.requiredStones ?? [], player.pedras);
+                      const isEvolving = Boolean(up.toSpeciesId && up.toSpeciesId !== up.fromSpeciesId);
+                      // Always 2-click confirm any resource spend OR irreversible evolution/fusion!
+                      const needsConfirm =
+                        up.candiesNeeded > 0 ||
+                        up.fodderUid != null ||
+                        isEvolving ||
+                        Boolean(up.needsToken || up.needsStone);
                       const costSummary = [
                         up.candiesNeeded > 0
-                          ? missing > 0
+                          ? goldCost > 0
                             ? `${up.candiesNeeded} candies (${formatInt(goldCost)} PG)`
                             : `${up.candiesNeeded} candies`
                           : null,
                         up.fodderUid != null ? "Fusão" : null,
-                        up.toSpeciesId && up.toSpeciesId !== up.fromSpeciesId ? "Evoluir" : null,
+                        isEvolving ? "Evoluir" : null,
                       ]
                         .filter(Boolean)
                         .join(" + ");
@@ -221,7 +228,7 @@ export const AdvisorView: React.FC<Props> = ({
                       return (
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                           <button
-                            disabled={busyId !== null || !canAfford}
+                            disabled={busyId !== null || !canAfford || !stoneCheck.ok}
                             onClick={() => {
                               if (needsConfirm && !isConfirming) {
                                 armConfirm(item.id);
@@ -229,7 +236,13 @@ export const AdvisorView: React.FC<Props> = ({
                                 runWithBusy(item.id, () => onAction(item));
                               }
                             }}
-                            title={!canAfford ? `Faltam ${formatInt(goldCost - player.gold)} PG para comprar os candies` : undefined}
+                            title={
+                              !stoneCheck.ok
+                                ? `Falta ${stoneCheck.missing.map((s) => STONE_LABEL_PT[s]).join(", ")}`
+                                : !canAfford
+                                  ? `Faltam ${formatInt(goldCost - player.gold)} PG`
+                                  : undefined
+                            }
                             className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold transition disabled:opacity-45 ${
                               isConfirming
                                 ? "bg-amber-600 text-white hover:bg-amber-700"
@@ -241,6 +254,8 @@ export const AdvisorView: React.FC<Props> = ({
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                 Executando no jogo...
                               </>
+                            ) : !stoneCheck.ok ? (
+                              <>Falta {stoneCheck.missing.map((s) => STONE_LABEL_PT[s]).join(" + ")}</>
                             ) : !canAfford ? (
                               <>Faltam {formatInt(goldCost - player.gold)} PG</>
                             ) : isConfirming ? (
@@ -268,7 +283,8 @@ export const AdvisorView: React.FC<Props> = ({
                     }
 
                     if (p.kind === "evolve-mon" || p.kind === "fuse-mon") {
-                      const needsConfirm = p.kind === "fuse-mon";
+                      // Both evolution (irreversible / may consume Stone/Magic Token) and fusion require 2-click confirmation!
+                      const needsConfirm = true;
                       return (
                         <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
                           <button
@@ -293,7 +309,9 @@ export const AdvisorView: React.FC<Props> = ({
                             ) : isConfirming ? (
                               <>
                                 <Zap className="h-3.5 w-3.5" />
-                                Confirmar fusão no jogo →
+                                {p.kind === "evolve-mon"
+                                  ? "Confirmar evolução irreversível →"
+                                  : "Confirmar fusão no jogo →"}
                               </>
                             ) : (
                               <>
@@ -312,6 +330,42 @@ export const AdvisorView: React.FC<Props> = ({
                               <ArrowRight className="h-3 w-3" />
                             </button>
                           )}
+                        </div>
+                      );
+                    }
+
+                    if (p.kind === "apply-bolas") {
+                      return (
+                        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-2.5">
+                          <button
+                            disabled={busyId !== null}
+                            onClick={() => {
+                              if (!isConfirming) armConfirm(item.id);
+                              else runWithBusy(item.id, () => onAction(item));
+                            }}
+                            className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-extrabold text-white transition disabled:opacity-45 ${
+                              isConfirming
+                                ? "bg-amber-600 hover:bg-amber-700"
+                                : "bg-blue-600 hover:bg-blue-700"
+                            }`}
+                          >
+                            {isBusy ? (
+                              <>
+                                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                Aplicando...
+                              </>
+                            ) : isConfirming ? (
+                              <>
+                                <Zap className="h-3.5 w-3.5" />
+                                Confirmar preset de Pokébolas →
+                              </>
+                            ) : (
+                              <>
+                                <Zap className="h-3.5 w-3.5" />
+                                Corrigir Pokébolas agora
+                              </>
+                            )}
+                          </button>
                         </div>
                       );
                     }
@@ -490,11 +544,18 @@ export const AdvisorView: React.FC<Props> = ({
                         const rowKey = `hyper-btn-${up.id}`;
                         const isBusy = busyId === rowKey;
                         const isConfirming = confirmId === rowKey;
-                        const canAfford = hasEnough || canAffordGold;
-                        const needsConfirm = up.candiesNeeded > 0 || up.fodderUid != null || Boolean(up.needsToken || up.needsStone);
+                        const totalGoldNeeded = Math.max(0, up.candiesNeeded - player.rareCandies) * 2500 + (up.fusionGold ?? 0);
+                        const canAfford = player.gold >= totalGoldNeeded;
+                        const stoneCheck = checkRequiredStones(up.requiredStones ?? [], player.pedras);
+                        const isEvolving = Boolean(up.toSpeciesId && up.toSpeciesId !== up.fromSpeciesId);
+                        const needsConfirm =
+                          up.candiesNeeded > 0 ||
+                          up.fodderUid != null ||
+                          isEvolving ||
+                          Boolean(up.needsToken || up.needsStone);
                         return (
                           <button
-                            disabled={busyId !== null || !canAfford}
+                            disabled={busyId !== null || !canAfford || !stoneCheck.ok}
                             onClick={() => {
                               if (needsConfirm && !isConfirming) armConfirm(rowKey);
                               else runWithBusy(rowKey, () => onExecuteUpgrade(up));
@@ -510,6 +571,8 @@ export const AdvisorView: React.FC<Props> = ({
                                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
                                 Executando...
                               </>
+                            ) : !stoneCheck.ok ? (
+                              <>Falta {stoneCheck.missing.map((s) => STONE_LABEL_PT[s]).join("+")}</>
                             ) : !canAfford ? (
                               <>Ouro insuficiente</>
                             ) : isConfirming ? (

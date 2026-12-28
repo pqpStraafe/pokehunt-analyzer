@@ -3,6 +3,8 @@ import type {
   ComboActive,
   ComboDef,
   EvolutionRule,
+  EvolutionStoneKey,
+  EvolutionStoneMap,
   HuntData,
   MoveData,
   PassiveKey,
@@ -270,10 +272,94 @@ export function combinedMultiplier(mon: PokeMon): number {
   return (1 + tierVal + skinVal) * shinyMult * fusionMult;
 }
 
-export function calcHuntHp(mon: PokeMon): number {
+// Exact PokéHunt `la` stone/token table (`chunk-core.js` / `chunk-game.js`, `$g` / `h3`):
+// Both item evolutions AND trade evolutions ("token") consume a specific key from `pokeState.pedras`!
+export const EVOLUTION_STONE_MAP: Record<string, EvolutionStoneKey> = {
+  raichu: "thunder",
+  jolteon: "thunder",
+  nidoqueen: "moon",
+  nidoking: "moon",
+  clefable: "moon",
+  wigglytuff: "moon",
+  ninetales: "fire",
+  arcanine: "fire",
+  flareon: "fire",
+  vileplume: "leaf",
+  victreebel: "leaf",
+  exeggutor: "leaf",
+  poliwrath: "water",
+  cloyster: "water",
+  starmie: "water",
+  vaporeon: "water",
+  alakazam: "token",
+  machamp: "token",
+  golem: "token",
+  gengar: "token",
+};
+
+export const STONE_LABEL_PT: Record<EvolutionStoneKey, string> = {
+  fire: "Fire Stone",
+  water: "Water Stone",
+  thunder: "Thunder Stone",
+  leaf: "Leaf Stone",
+  moon: "Moon Stone",
+  token: "Magic Token",
+};
+
+export function getRequiredEvolutionStone(toSpeciesId: string): EvolutionStoneKey | null {
+  return EVOLUTION_STONE_MAP[toSpeciesId] ?? null;
+}
+
+export function checkRequiredStones(
+  stones: EvolutionStoneKey[],
+  pedras?: EvolutionStoneMap
+): { ok: boolean; missing: EvolutionStoneKey[] } {
+  if (stones.length === 0 || pedras === undefined) return { ok: true, missing: [] };
+  const neededCounts: Partial<Record<EvolutionStoneKey, number>> = {};
+  for (const s of stones) neededCounts[s] = (neededCounts[s] ?? 0) + 1;
+  const missing: EvolutionStoneKey[] = [];
+  for (const [k, qty] of Object.entries(neededCounts) as [EvolutionStoneKey, number][]) {
+    if ((pedras[k] ?? 0) < qty) missing.push(k);
+  }
+  return { ok: missing.length === 0, missing };
+}
+
+// Exact PokéHunt O5() fodder protection: never sacrifice shiny, favorite, seasonal/custom skin,
+// refined, nicknamed, foldered, tier-locked, or market-listed Pokémon!
+export function isProtectedFusionFodder(
+  mon: PokeMon,
+  listedUids?: ReadonlySet<number>
+): boolean {
+  return Boolean(
+    mon.sh ||
+      mon.fv ||
+      mon.ms !== undefined && mon.ms !== false ||
+      mon.sk !== undefined && mon.sk !== "" ||
+      (mon.rf ?? 0) > 0 ||
+      (typeof mon.nk === "string" && mon.nk.trim().length > 0) ||
+      Boolean(mon.fd) ||
+      Boolean(mon.lockTier) ||
+      listedUids?.has(mon.uid)
+  );
+}
+
+// Exact PokéHunt fusion costs (`x5`, `P5`, `w5` in `chunk-core.js`)
+const FUSION_CHANCE_TABLE = [0.5, 0.4, 0.3, 0.2, 0.15, 0.1] as const;
+
+export function calcFusionCost(nextFu: number): { candies: number; gold: number; chancePct: number } {
+  const n = Math.max(1, Math.floor(nextFu));
+  const chance = FUSION_CHANCE_TABLE[Math.min(FUSION_CHANCE_TABLE.length - 1, n - 1)];
+  return {
+    candies: 10 * n,
+    gold: 1000 * n,
+    chancePct: Math.round(chance * 100),
+  };
+}
+
+export function calcHuntHp(mon: PokeMon, trainerLevel?: number): number {
   const sp = getSpecies(mon.sp);
   const base = sp.hp + (mon.rf ?? 0) * 3 + ivStatBonus(mon, 0);
-  const lvEff = effectiveLevel(mon.lv);
+  const lvEff = effectiveLevel(effectiveLevelOf(mon, trainerLevel));
   return Math.floor(
     (Math.floor((2 * base * lvEff) / 100) + lvEff + 10) *
       DB.constants.hpMult *
@@ -281,7 +367,7 @@ export function calcHuntHp(mon: PokeMon): number {
   );
 }
 
-export function calcHuntAtkStat(mon: PokeMon, isPhysical?: boolean): number {
+export function calcHuntAtkStat(mon: PokeMon, isPhysical?: boolean, trainerLevel?: number): number {
   const sp = getSpecies(mon.sp);
   const atk = sp.atk;
   const spa = sp.spa;
@@ -291,7 +377,7 @@ export function calcHuntAtkStat(mon: PokeMon, isPhysical?: boolean): number {
   } else {
     stat = (isPhysical ? atk : spa) + (mon.rf ?? 0) * 3 + ivStatBonus(mon, isPhysical ? 1 : 3);
   }
-  const lvEff = effectiveLevel(mon.lv);
+  const lvEff = effectiveLevel(effectiveLevelOf(mon, trainerLevel));
   const maxVal = Math.max(
     4,
     Math.round(((stat * lvEff) / 50 + 4) * DB.constants.atkMult * combinedMultiplier(mon))
@@ -305,13 +391,13 @@ export function calcAttackIntervalMs(mon: PokeMon): number {
   return Math.round(Math.max(1200, Math.min(2400, 2700 - spe * 10)));
 }
 
-export function calcDefMitigation(mon: PokeMon): number {
+export function calcDefMitigation(mon: PokeMon, trainerLevel?: number): number {
   const sp = getSpecies(mon.sp);
   const avgDef =
     (sp.def + sp.spd) / 2 +
     (mon.rf ?? 0) * 3 +
     (ivStatBonus(mon, 2) + ivStatBonus(mon, 4)) / 2;
-  const r = avgDef * (effectiveLevel(mon.lv) / 50) * combinedMultiplier(mon);
+  const r = avgDef * (effectiveLevel(effectiveLevelOf(mon, trainerLevel)) / 50) * combinedMultiplier(mon);
   return Math.min(0.6, r / (r + 100));
 }
 
@@ -362,10 +448,11 @@ export function calcMoveDamage(
   mon: PokeMon,
   move: MoveData,
   targetTypes: string[],
-  typeMoveBonus = 0
+  typeMoveBonus = 0,
+  trainerLevel?: number
 ): number {
   const sp = getSpecies(mon.sp);
-  const atk = calcHuntAtkStat(mon, move.isPhysical);
+  const atk = calcHuntAtkStat(mon, move.isPhysical, trainerLevel);
   const stab = sp.types.includes(move.type) ? 1.5 : 1;
   const eff = pokehuntTypeMult(move.type, targetTypes);
   return Math.round(
@@ -661,10 +748,14 @@ export function formatMonLabel(mon: PokeMon): string {
 }
 
 // Exact PokéHunt 60-second single-target DPS loop ug(mon)
-export function calcExactSingleDps(mon: PokeMon, targetTypes: string[] = []): number {
+export function calcExactSingleDps(
+  mon: PokeMon,
+  targetTypes: string[] = [],
+  trainerLevel?: number
+): number {
   const intervalMs = calcAttackIntervalMs(mon);
   const moves = getPokemonMoves(mon);
-  const dmgs = moves.map((m) => calcMoveDamage(mon, m, targetTypes, 0));
+  const dmgs = moves.map((m) => calcMoveDamage(mon, m, targetTypes, 0, trainerLevel));
   const cds = moves.map((m) => (m.id === "tackle" ? 0 : Math.max(intervalMs, m.cdSec * 1000)));
   const readyAt = moves.map(() => 0);
   const tackleIdx = moves.findIndex((m) => m.id === "tackle");
@@ -690,14 +781,19 @@ export function calcExactSingleDps(mon: PokeMon, targetTypes: string[] = []): nu
 }
 
 // Exact PokéHunt "Força" score (de / me from chunk-TNG22N4M.js)
-export function calcPokehuntForce(mon: PokeMon, wildSpeciesIds: string[] = [], precomputedDps?: number): number {
+export function calcPokehuntForce(
+  mon: PokeMon,
+  wildSpeciesIds: string[] = [],
+  precomputedDps?: number,
+  trainerLevel?: number
+): number {
   const sp = getSpecies(mon.sp);
   const ownForca = sp.passive?.k === "forca" ? 1 + sp.passive.v / 100 : 1;
   const critMult = 1 + DB.constants.baseCrit * (DB.constants.critMult - 1);
-  const rawDps = precomputedDps ?? calcExactSingleDps(mon);
+  const rawDps = precomputedDps ?? calcExactSingleDps(mon, [], trainerLevel);
   const dps = Math.round(rawDps * ownForca * critMult);
-  const hp = calcHuntHp(mon);
-  const mit = calcDefMitigation(mon);
+  const hp = calcHuntHp(mon, trainerLevel);
+  const mit = calcDefMitigation(mon, trainerLevel);
   const ehp = hp / (1 - mit);
   const baseForce = Math.sqrt(ehp * Math.max(1, dps));
 

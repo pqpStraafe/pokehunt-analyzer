@@ -270,6 +270,9 @@ interface LiveStateStore {
   pendingUrgent: boolean;
   domPollTimer: number | null;
   lastDomSessionSig: string;
+  domTrustAfter: number;
+  stateWaiters: Set<() => void>;
+  lastFusionResult: { uid: number; ok: boolean; fu: number | null; at: number } | null;
   cmdBusy: boolean;
   placarBusy: boolean;
   boardsAbortToken: number;
@@ -299,6 +302,9 @@ const store: LiveStateStore = {
   pendingUrgent: false,
   domPollTimer: null,
   lastDomSessionSig: "",
+  domTrustAfter: 0,
+  stateWaiters: new Set(),
+  lastFusionResult: null,
   cmdBusy: false,
   placarBusy: false,
   boardsAbortToken: 0,
@@ -369,6 +375,11 @@ function computeUrgentFingerprint(): string {
   const bestiaryClaimSig = ps?.be ? JSON.stringify(ps.be.c ?? {}) : "";
   const pocoesSig = Array.isArray(ps?.pocoes) ? JSON.stringify(ps!.pocoes) : "";
   const eqSig = Array.isArray(ps?.eq) ? JSON.stringify(ps!.eq) : "";
+  const bolasSig = Array.isArray((ps as { bolas?: unknown[] } | null)?.bolas)
+    ? JSON.stringify((ps as { bolas?: unknown[] }).bolas)
+    : "";
+  const pedrasObj = (ps as { pedras?: Record<string, number> } | null)?.pedras;
+  const pedrasSig = pedrasObj && typeof pedrasObj === "object" ? JSON.stringify(pedrasObj) : "";
   return [
     store.trainerName ?? readHudTrainerName() ?? "",
     store.trainerLevel ?? "",
@@ -390,6 +401,8 @@ function computeUrgentFingerprint(): string {
     bestiaryClaimSig,
     pocoesSig,
     eqSig,
+    bolasSig,
+    pedrasSig,
     ps?.listed?.length ?? 0,
     ps?.cr?.frag ?? 0,
     ps?.fora ?? "",
@@ -434,8 +447,23 @@ function readLocalSessionData() {
   return { xphTabela, estaSessao };
 }
 
+function isDomAlignedWithCurrentTrainer(): boolean {
+  if (Date.now() < store.domTrustAfter) return false;
+  try {
+    const el = document.querySelector("strong.header-character-name, .header-character-name");
+    const domName = el?.textContent?.trim();
+    if (store.trainerName && domName && domName.toLowerCase() !== store.trainerName.toLowerCase()) {
+      return false;
+    }
+  } catch {
+    // ignore
+  }
+  return true;
+}
+
 function readHudTrainerName(): string | null {
   if (store.trainerName) return store.trainerName;
+  if (Date.now() < store.domTrustAfter) return null;
   try {
     const el = document.querySelector(
       "strong.header-character-name, .header-character-name, .hc-identity, .pm-hud-nome"
@@ -637,10 +665,18 @@ function reconcileDomLevels(
   hudTrainerLevel: number | null,
   domPartyLevels: Record<number, number>
 ): boolean {
+  if (!isDomAlignedWithCurrentTrainer()) return false;
   let changed = false;
   if (hudTrainerLevel !== null && (store.trainerLevel === null || hudTrainerLevel > store.trainerLevel)) {
     store.trainerLevel = hudTrainerLevel;
-    store.playerStats = { ...(store.playerStats ?? {}), level: hudTrainerLevel };
+    store.trainerXp = null;
+    store.trainerXpNeeded = null;
+    store.playerStats = {
+      ...(store.playerStats ?? {}),
+      level: hudTrainerLevel,
+      experience: undefined,
+      experienceNeeded: undefined,
+    };
     changed = true;
   }
   const ps = store.pokeState;
@@ -671,8 +707,10 @@ function emitSnapshotNow() {
   if (!store.pokeState && !store.playerStats) return;
   store.lastBroadcastAt = Date.now();
   const { xphTabela, estaSessao } = readLocalSessionData();
-  const { hudXpBonusPercent, hudTrainerLevel, hudTrainerXpPct, domPartyLevels, domSession } =
-    readDomHudExtras();
+  const alignedDom = isDomAlignedWithCurrentTrainer();
+  const { hudXpBonusPercent, hudTrainerLevel, hudTrainerXpPct, domPartyLevels, domSession } = alignedDom
+    ? readDomHudExtras()
+    : { hudXpBonusPercent: null, hudTrainerLevel: null, hudTrainerXpPct: null, domPartyLevels: {}, domSession: null };
   reconcileDomLevels(hudTrainerLevel, domPartyLevels);
   const urgentFp = computeUrgentFingerprint();
   store.lastUrgentFingerprint = urgentFp;
@@ -822,7 +860,10 @@ function applyPokeProgressEvent(evObj: Record<string, unknown>): { touched: bool
         const nextLv = Math.max(curLv, lv);
         const nextSp = sp ?? (m.sp as string);
         if (nextLv === curLv && nextSp === m.sp) return null;
-        return { ...m, lv: nextLv, sp: nextSp };
+        const next: Record<string, unknown> = { ...m, lv: nextLv, sp: nextSp };
+        if (typeof evObj.xp === "number") next.xp = evObj.xp;
+        else if (nextLv > curLv) delete next.xp; // Clear stale previous-level XP until authoritative poke-state
+        return next;
       });
       return { touched: changed, urgent: changed };
     }
@@ -882,10 +923,38 @@ function applyPokeProgressEvent(evObj: Record<string, unknown>): { touched: bool
   } else if (kind === "fused") {
     const uid = typeof evObj.uid === "number" ? evObj.uid : null;
     const fu = typeof evObj.fu === "number" ? evObj.fu : null;
-    if (evObj.ok === true && uid !== null && fu !== null) {
-      const changed = updateMonInPokeState(uid, (m) => (m.fu === fu ? null : { ...m, fu }));
-      return { touched: changed, urgent: changed };
+    const cost = typeof evObj.cost === "number" && evObj.cost > 0 ? evObj.cost : 0;
+    const goldSpent = typeof evObj.gold === "number" && evObj.gold > 0 ? evObj.gold : 0;
+    store.lastFusionResult = { uid: uid ?? -1, ok: evObj.ok === true, fu, at: Date.now() };
+    let changed = false;
+    // ALWAYS deduct candy & gold cost even when ok === false (failed fusion still consumes cost!)
+    if (cost > 0 && store.pokeState && typeof store.pokeState.candy === "number") {
+      store.pokeState = {
+        ...store.pokeState,
+        candy: Math.max(0, (store.pokeState.candy as number) - cost),
+      };
+      changed = true;
     }
+    if (goldSpent > 0) {
+      const curGold =
+        typeof store.gold === "number"
+          ? store.gold
+          : typeof store.playerStats?.gold === "number"
+            ? (store.playerStats.gold as number)
+            : null;
+      if (curGold !== null) {
+        const nextGold = Math.max(0, curGold - goldSpent);
+        store.gold = nextGold;
+        if (store.playerStats) store.playerStats = { ...store.playerStats, gold: nextGold };
+        changed = true;
+      }
+    }
+    if (evObj.ok === true && uid !== null && fu !== null) {
+      if (updateMonInPokeState(uid, (m) => (m.fu === fu ? null : { ...m, fu }))) {
+        changed = true;
+      }
+    }
+    return { touched: changed, urgent: changed };
   } else if (kind === "candy") {
     const total = typeof evObj.total === "number" ? evObj.total : null;
     if (total !== null && total !== ps.candy) {
@@ -1057,7 +1126,14 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
         const toLv = Number(params.to ?? 0);
         if (Number.isFinite(toLv) && toLv >= 1 && toLv !== store.trainerLevel) {
           store.trainerLevel = toLv;
-          store.playerStats = { ...(store.playerStats ?? {}), level: toLv };
+          store.trainerXp = null;
+          store.trainerXpNeeded = null;
+          store.playerStats = {
+            ...(store.playerStats ?? {}),
+            level: toLv,
+            experience: undefined,
+            experienceNeeded: undefined,
+          };
           touched = true;
           urgent = true;
         }
@@ -1143,8 +1219,16 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
     } else if (m.type === "player-stats") {
       const nextLv = typeof m.level === "number" ? m.level : store.trainerLevel;
       const nextName = typeof m.name === "string" ? m.name : store.trainerName;
-      if (typeof m.experience === "number") store.trainerXp = m.experience;
-      if (typeof m.experienceNeeded === "number") store.trainerXpNeeded = m.experienceNeeded;
+      const levelChanged = nextLv !== store.trainerLevel;
+      if (levelChanged) {
+        // F7A: Clear stale previous-level trainer XP unless this packet supplies new-level values
+        store.trainerXp = typeof m.experience === "number" ? m.experience : null;
+        store.trainerXpNeeded = typeof m.experienceNeeded === "number" ? m.experienceNeeded : null;
+      } else {
+        if (typeof m.experience === "number") store.trainerXp = m.experience;
+        if (typeof m.experienceNeeded === "number") store.trainerXpNeeded = m.experienceNeeded;
+      }
+      if (typeof m.gold === "number") store.gold = m.gold;
       const prevPremiumPct = (store.playerStats?.premiumBonusPercent as number | undefined) ?? 0;
       const nextPremiumPct =
         typeof m.premiumBonusPercent === "number" ? m.premiumBonusPercent : prevPremiumPct;
@@ -1155,7 +1239,6 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
       const prevLevelBonus = (store.playerStats?.levelBonusPercent as number | undefined) ?? 0;
       const nextLevelBonus =
         typeof m.levelBonusPercent === "number" ? m.levelBonusPercent : prevLevelBonus;
-      const levelChanged = nextLv !== store.trainerLevel;
       store.playerStats = {
         level: nextLv,
         name: nextName,
@@ -1195,7 +1278,12 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
       }
     } else if (m.type === "welcome") {
       if (typeof m.playerId === "number" && store.myPlayerId !== null && store.myPlayerId !== m.playerId) {
-        // Character switched / re-logged in same tab -> wipe previous character state cleanly
+        // Character switched / re-logged in same tab -> wipe previous character state cleanly & guard against stale Angular DOM
+        if (store.pendingTimer !== null) {
+          window.clearTimeout(store.pendingTimer);
+          store.pendingTimer = null;
+          store.pendingUrgent = false;
+        }
         store.pokeState = null;
         store.playerStats = null;
         store.huntAnalyzer = null;
@@ -1208,6 +1296,9 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
         store.bestiaryBonusPercent = null;
         store.lastFingerprint = "";
         store.lastUrgentFingerprint = "";
+        store.lastDomSessionSig = "";
+        store.lastFusionResult = null;
+        store.domTrustAfter = Date.now() + 2500;
       }
       if (typeof m.playerId === "number") store.myPlayerId = m.playerId;
       if (typeof m.name === "string") store.trainerName = m.name;
@@ -1215,6 +1306,15 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
       if (typeof m.huntId === "string" && isHuntScenarioId(m.huntId)) store.currentHuntId = m.huntId;
       touched = true;
       urgent = true;
+    }
+  }
+  if (store.stateWaiters.size > 0) {
+    for (const fn of Array.from(store.stateWaiters)) {
+      try {
+        fn();
+      } catch {
+        // ignore
+      }
     }
   }
   if (touched) scheduleBroadcastIfChanged(urgent);
@@ -1272,6 +1372,135 @@ function sendToSocket(msg: { type: string; [k: string]: unknown }): boolean {
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
+function waitForState(pred: () => boolean, timeoutMs: number): Promise<boolean> {
+  if (pred()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    let settled = false;
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      store.stateWaiters.delete(check);
+      window.clearTimeout(timer);
+      resolve(ok);
+    };
+    const check = () => {
+      if (pred()) finish(true);
+    };
+    const timer = window.setTimeout(() => finish(pred()), timeoutMs);
+    store.stateWaiters.add(check);
+  });
+}
+
+function findMonInStore(uid: number): { mon: Record<string, unknown>; inParty: boolean } | null {
+  const ps = store.pokeState;
+  if (!ps) return null;
+  if (Array.isArray(ps.party)) {
+    const hit = (ps.party as Record<string, unknown>[]).find((m) => m && m.uid === uid);
+    if (hit) return { mon: hit, inParty: true };
+  }
+  if (Array.isArray(ps.box)) {
+    const hit = (ps.box as Record<string, unknown>[]).find((m) => m && m.uid === uid);
+    if (hit) return { mon: hit, inParty: false };
+  }
+  return null;
+}
+
+// Enforce PokéHunt's strict 1-per-species party rule (`Uc()` in chunk-game.js) before every `party-set`!
+function dedupePartyUidsBySpecies(uids: number[], leadUid?: number): number[] {
+  const ordered =
+    typeof leadUid === "number" && uids.includes(leadUid)
+      ? [leadUid, ...uids.filter((u) => u !== leadUid)]
+      : uids;
+  const seenSp = new Set<string>();
+  const out: number[] = [];
+  for (const u of ordered) {
+    if (out.length >= 6) break;
+    const info = findMonInStore(u);
+    if (!info) continue;
+    const sp = typeof info.mon.sp === "string" ? info.mon.sp : "";
+    if (sp && seenSp.has(sp)) continue;
+    if (sp) seenSp.add(sp);
+    out.push(u);
+  }
+  return out;
+}
+
+function isProtectedO5(mon: Record<string, unknown>): boolean {
+  const ps = store.pokeState as { listed?: (number | { uid?: number })[] } | null;
+  const listedSet = new Set<number>();
+  if (Array.isArray(ps?.listed)) {
+    for (const x of ps!.listed) {
+      if (typeof x === "number") listedSet.add(x);
+      else if (x && typeof x === "object" && typeof x.uid === "number") listedSet.add(x.uid);
+    }
+  }
+  return Boolean(
+    mon.sh ||
+      mon.fv ||
+      (mon.ms !== undefined && mon.ms !== false) ||
+      (mon.sk !== undefined && mon.sk !== "") ||
+      (typeof mon.rf === "number" && mon.rf > 0) ||
+      (typeof mon.nk === "string" && mon.nk.trim().length > 0) ||
+      mon.fd ||
+      mon.lockTier ||
+      (typeof mon.uid === "number" && listedSet.has(mon.uid))
+  );
+}
+
+// Exact PokéHunt `la` stone/token map for pre-checking before burning candies!
+const BRIDGE_EVOLUTION_STONE_MAP: Record<string, string> = {
+  raichu: "thunder",
+  jolteon: "thunder",
+  nidoqueen: "moon",
+  nidoking: "moon",
+  clefable: "moon",
+  wigglytuff: "moon",
+  ninetales: "fire",
+  arcanine: "fire",
+  flareon: "fire",
+  vileplume: "leaf",
+  victreebel: "leaf",
+  exeggutor: "leaf",
+  poliwrath: "water",
+  cloyster: "water",
+  starmie: "water",
+  vaporeon: "water",
+  alakazam: "token",
+  machamp: "token",
+  golem: "token",
+  gengar: "token",
+};
+
+// Exact PokéHunt ZE/EB Master Ball safety validator
+function validateBolasPayload(raw: unknown): Record<string, unknown>[] | null {
+  if (!Array.isArray(raw) || raw.length !== 5) return null;
+  const validBalls = new Set(["free", "poke", "great", "ultra", "master"]);
+  const seen = new Set<string>();
+  const out: Record<string, unknown>[] = [];
+  for (const item of raw) {
+    if (!item || typeof item !== "object") return null;
+    const r = item as Record<string, unknown>;
+    if (typeof r.bola !== "string" || !validBalls.has(r.bola) || seen.has(r.bola)) return null;
+    seen.add(r.bola);
+    const on = Boolean(r.on);
+    const ou = Array.isArray(r.ou) ? (r.ou as Record<string, unknown>[][]).slice(0, 3) : [];
+    // ZE/EB Master Ball safety: NEVER allow Master Ball on=true without shiny or tier >= 3 on every OR branch!
+    if (r.bola === "master" && on) {
+      const safe =
+        ou.length > 0 &&
+        ou.every(
+          (g) =>
+            Array.isArray(g) &&
+            g.length > 0 &&
+            g.some((c) => c && (c.t === "shiny" || (c.t === "tier" && typeof c.v === "number" && c.v >= 3)))
+        );
+      if (!safe) return null;
+    }
+    out.push({ bola: r.bola, on, ou });
+  }
+  return out;
+}
 
 // Read-only authenticated HTTP Placar fetch (0 WebSocket traffic, spaced 350ms, per-category 25s cooldown)
 async function fetchLivePlacar(cats: string[]): Promise<{ ok: boolean; message: string }> {
@@ -1357,6 +1586,7 @@ function setDomPollActive(active: boolean) {
   if (!active) return;
   store.domPollTimer = window.setInterval(() => {
     if (!store.drawerOpen || (!store.pokeState && !store.playerStats)) return;
+    if (!isDomAlignedWithCurrentTrainer()) return;
     const { hudXpBonusPercent, hudTrainerLevel, hudTrainerXpPct, domPartyLevels, domSession } =
       readDomHudExtras();
     const lvChanged = reconcileDomLevels(hudTrainerLevel, domPartyLevels);
@@ -1514,7 +1744,9 @@ if (!BRIDGE_ALREADY_ACTIVE) window.addEventListener("message", async (ev: Messag
 
     if (command.kind === "equip-team" || command.kind === "equip-and-hunt") {
       if (Array.isArray(command.uids) && command.uids.length > 0) {
-        if (!sendToSocket({ type: "poke-action", action: { op: "party-set", uids: command.uids, pin: true } })) {
+        const cleanUids = dedupePartyUidsBySpecies(command.uids as number[], command.leadUid as number | undefined);
+        const uidsToSend = cleanUids.length > 0 ? cleanUids : (command.uids as number[]);
+        if (!sendToSocket({ type: "poke-action", action: { op: "party-set", uids: uidsToSend, pin: true } })) {
           reply(false, "Conexão perdida ao trocar o time.");
           return;
         }
@@ -1565,72 +1797,166 @@ if (!BRIDGE_ALREADY_ACTIVE) window.addEventListener("message", async (ev: Messag
         action: { op: "pocoes", pocoes: command.pocoes },
       });
       reply(ok, ok ? "Regras de Poções otimizadas e enviadas ao PokéHunt!" : "Falha ao ajustar poções.");
+    } else if (command.kind === "apply-bolas") {
+      const validated = validateBolasPayload(command.bolas);
+      if (!validated) {
+        reply(false, "Configuração de Pokébolas bloqueada por trava de segurança (verifique Master Ball).");
+        return;
+      }
+      const ok = sendToSocket({
+        type: "poke-action",
+        action: { op: "bolas", bolas: validated },
+      });
+      reply(ok, ok ? "Regras de Pokébolas aplicadas no PokéHunt!" : "Falha ao aplicar Pokébolas.");
+    } else if (command.kind === "set-offline-hunt" && typeof command.hunt === "string" && command.hunt) {
+      const ok = sendToSocket({
+        type: "poke-action",
+        action: { op: "offline-hunt", hunt: command.hunt },
+      });
+      reply(ok, ok ? "Caçada Offline sincronizada no PokéHunt!" : "Falha ao sincronizar caçada offline.");
     } else if (command.kind === "execute-upgrade" && typeof command.uid === "number") {
-      const findMon = (uid: number): { mon: Record<string, unknown>; inParty: boolean } | null => {
-        const ps = store.pokeState;
-        if (!ps) return null;
-        if (Array.isArray(ps.party)) {
-          const hit = (ps.party as Record<string, unknown>[]).find((m) => m && m.uid === uid);
-          if (hit) return { mon: hit, inParty: true };
-        }
-        if (Array.isArray(ps.box)) {
-          const hit = (ps.box as Record<string, unknown>[]).find((m) => m && m.uid === uid);
-          if (hit) return { mon: hit, inParty: false };
-        }
-        return null;
-      };
-
       const uid = command.uid as number;
       const doneParts: string[] = [];
+      const evolveChain: string[] = Array.isArray(command.evolveChain)
+        ? (command.evolveChain as unknown[]).filter((s): s is string => typeof s === "string" && s.length > 0)
+        : [];
 
-      // 1. Optional Safe Fusion BEFORE evolution
-      if (typeof command.fuseCopyUid === "number" && command.fuseCopyUid !== uid) {
-        const copyInfo = findMon(command.fuseCopyUid);
-        if (copyInfo) {
-          const cm = copyInfo.mon;
-          const isProtected = Boolean(cm.sh || cm.fv || cm.ms || (typeof cm.rf === "number" && cm.rf > 0));
-          if (!isProtected) {
-            if (copyInfo.inParty) {
-              sendToSocket({ type: "poke-action", action: { op: "to-box", uid: command.fuseCopyUid } });
-              await wait(240);
-            }
-            if (sendToSocket({ type: "poke-action", action: { op: "fuse", uid, copy: command.fuseCopyUid } })) {
-              doneParts.push("fusão enviada");
-              await wait(350);
-            }
+      // PRE-CHECK 1: Exact per-stone `pokeState.pedras[stoneKey]` verification BEFORE spending any candy/gold!
+      const livePedras = (store.pokeState?.pedras && typeof store.pokeState.pedras === "object"
+        ? store.pokeState.pedras
+        : null) as Record<string, number> | null;
+      if (evolveChain.length > 0 && livePedras !== null) {
+        const neededMap: Record<string, number> = {};
+        for (const toSp of evolveChain) {
+          const sk = BRIDGE_EVOLUTION_STONE_MAP[toSp];
+          if (sk) neededMap[sk] = (neededMap[sk] ?? 0) + 1;
+        }
+        for (const [sk, qty] of Object.entries(neededMap)) {
+          if ((livePedras[sk] ?? 0) < qty) {
+            reply(false, `Falta item de evolução (${sk}) no inventário — nenhum Rare Candy ou ouro foi gasto!`);
+            return;
           }
         }
       }
 
-      // 2. Optional Rare Candy purchase (batched <= 100 per packet, never buying more than needed)
       const targetCandies =
         typeof command.useCandies === "number" && command.useCandies > 0
           ? Math.min(100, Math.floor(command.useCandies))
           : 0;
-      const reqBuy =
+      let remainingBuy =
         typeof command.buyCandies === "number" && command.buyCandies > 0
-          ? Math.min(100, Math.floor(command.buyCandies))
+          ? Math.min(200, Math.floor(command.buyCandies))
           : 0;
-      if (reqBuy > 0) {
+
+      const buyCandyBatches = async (qty: number): Promise<boolean> => {
+        let rem = qty;
+        while (rem > 0) {
+          const batch = Math.min(100, rem);
+          const beforeCandy =
+            typeof store.pokeState?.candy === "number" ? (store.pokeState.candy as number) : 0;
+          if (!sendToSocket({ type: "poke-action", action: { op: "buy-candy", count: batch } })) {
+            reply(false, "Conexão perdida ao comprar Rare Candies.");
+            return false;
+          }
+          const boughtOk = await waitForState(
+            () =>
+              typeof store.pokeState?.candy === "number" &&
+              (store.pokeState.candy as number) > beforeCandy,
+            2500
+          );
+          if (!boughtOk) {
+            emitSnapshotNow();
+            reply(false, "Compra de Rare Candies não confirmada pelo servidor (verifique PokeGold).");
+            return false;
+          }
+          rem -= batch;
+        }
+        return true;
+      };
+
+      // 1. Optional Safe Fusion BEFORE evolution (buys ONLY fusion candy shortfall before fuse,
+      //    and MUST confirm ok === true before buying level candies or evolving!)
+      if (typeof command.fuseCopyUid === "number" && command.fuseCopyUid !== uid) {
+        const copyInfo = findMonInStore(command.fuseCopyUid);
+        if (!copyInfo) {
+          reply(false, "Cópia de fusão não encontrada na conta. Upgrade cancelado por segurança.");
+          return;
+        }
+        if (isProtectedO5(copyInfo.mon)) {
+          reply(false, "Cópia de fusão está protegida (Shiny/Fav/Skin/Refinada/Apelido/Pasta/Mercado). Cancelado!");
+          return;
+        }
+        const prevFu = Number(findMonInStore(uid)?.mon?.fu ?? 0);
+        const fuseCandiesNeeded = 10 * (prevFu + 1);
+        const curCandiesBeforeFuse =
+          typeof store.pokeState?.candy === "number" ? (store.pokeState.candy as number) : 0;
+        const missingForFuse = Math.max(0, fuseCandiesNeeded - curCandiesBeforeFuse);
+        if (missingForFuse > 0) {
+          if (remainingBuy < missingForFuse) {
+            reply(
+              false,
+              `Rare Candies insuficientes para a fusão +${prevFu + 1} (precisa de ${fuseCandiesNeeded}, você tem ${curCandiesBeforeFuse}).`
+            );
+            return;
+          }
+          const boughtFuseOk = await buyCandyBatches(missingForFuse);
+          if (!boughtFuseOk) return;
+          remainingBuy -= missingForFuse;
+          doneParts.push(`+${missingForFuse} candies p/ fusão`);
+        }
+
+        const partyArr = Array.isArray(store.pokeState?.party) ? (store.pokeState!.party as unknown[]) : [];
+        if (copyInfo.inParty) {
+          if (partyArr.length <= 1) {
+            reply(false, "Não é possível mover o único Pokémon do time para o PC.");
+            return;
+          }
+          sendToSocket({ type: "poke-action", action: { op: "to-box", uid: command.fuseCopyUid } });
+          await waitForState(() => findMonInStore(command.fuseCopyUid)?.inParty === false, 2000);
+        }
+        const sentAt = Date.now();
+        if (!sendToSocket({ type: "poke-action", action: { op: "fuse", uid, copy: command.fuseCopyUid } })) {
+          reply(false, "Conexão perdida ao iniciar fusão.");
+          return;
+        }
+        const gotResult = await waitForState(
+          () =>
+            (store.lastFusionResult !== null &&
+              store.lastFusionResult.uid === uid &&
+              store.lastFusionResult.at >= sentAt) ||
+            Number(findMonInStore(uid)?.mon?.fu ?? 0) > prevFu,
+          3500
+        );
+        const succeeded =
+          Number(findMonInStore(uid)?.mon?.fu ?? 0) > prevFu ||
+          Boolean(store.lastFusionResult && store.lastFusionResult.uid === uid && store.lastFusionResult.at >= sentAt && store.lastFusionResult.ok);
+        if (!gotResult) {
+          emitSnapshotNow();
+          reply(false, "Sem confirmação da fusão pelo servidor. Evolução interrompida por segurança.");
+          return;
+        }
+        if (!succeeded) {
+          emitSnapshotNow();
+          reply(false, "A fusão falhou (Pokémon preservados). Evolução e compra de candies de nível interrompidas!");
+          return;
+        }
+        doneParts.push(`fusão +${prevFu + 1} concluída`);
+      }
+
+      // 2. Optional Rare Candy purchase for leveling (runs ONLY after fusion succeeded or without fusion!)
+      if (remainingBuy > 0) {
         const curCandies =
           typeof store.pokeState?.candy === "number" ? (store.pokeState.candy as number) : 0;
-        const actualBuy = targetCandies > 0 ? Math.min(reqBuy, Math.max(0, targetCandies - curCandies)) : reqBuy;
+        const actualBuy =
+          targetCandies > 0 ? Math.min(remainingBuy, Math.max(0, targetCandies - curCandies)) : remainingBuy;
         if (actualBuy > 0) {
-          let rem = actualBuy;
-          while (rem > 0) {
-            const batch = Math.min(100, rem);
-            if (!sendToSocket({ type: "poke-action", action: { op: "buy-candy", count: batch } })) {
-              reply(false, "Conexão perdida ao comprar Rare Candies.");
-              return;
-            }
-            rem -= batch;
-            await wait(300);
-          }
+          const boughtLvOk = await buyCandyBatches(actualBuy);
+          if (!boughtLvOk) return;
           doneParts.push(`+${actualBuy} candies comprados`);
         }
       }
 
-      // 3. Optional Rare Candy feeding loop (stops automatically at targetLv or trainerLevel cap)
+      // 3. Optional Rare Candy feeding loop (checks stock > 0 AND awaits server level/candy confirmation!)
       if (targetCandies > 0) {
         const capLv = Math.min(
           typeof command.targetLv === "number" && command.targetLv >= 1 ? Math.floor(command.targetLv) : 100,
@@ -1638,47 +1964,66 @@ if (!BRIDGE_ALREADY_ACTIVE) window.addEventListener("message", async (ev: Messag
         );
         let fed = 0;
         for (let i = 0; i < targetCandies; i++) {
-          const cur = findMon(uid)?.mon;
+          const cur = findMonInStore(uid)?.mon;
           const curLv = typeof cur?.lv === "number" ? (cur.lv as number) : 0;
-          if (curLv >= capLv) break;
+          const curCandy = typeof store.pokeState?.candy === "number" ? (store.pokeState.candy as number) : 0;
+          if (curLv >= capLv || curCandy <= 0) break;
           if (!sendToSocket({ type: "poke-action", action: { op: "candy", uid } })) {
             reply(false, `Conexão perdida após usar ${fed} Rare Candies.`);
             return;
           }
+          const confirmed = await waitForState(() => {
+            const mNow = findMonInStore(uid)?.mon;
+            const lvNow = typeof mNow?.lv === "number" ? (mNow.lv as number) : 0;
+            const cNow = typeof store.pokeState?.candy === "number" ? (store.pokeState.candy as number) : 0;
+            return lvNow > curLv || cNow < curCandy;
+          }, 1500);
+          if (!confirmed) break;
           fed++;
-          await wait(145);
+          await wait(90);
         }
         if (fed > 0) {
           doneParts.push(`${fed} Rare ${fed === 1 ? "Candy usado" : "Candies usados"}`);
-          await wait(260);
+          await wait(160);
         }
       }
 
-      // 4. Optional Evolution chain (e.g. ["magneton"] or ["kadabra", "alakazam"])
-      if (Array.isArray(command.evolveChain) && command.evolveChain.length > 0) {
+      // 4. Optional Evolution chain (verifies actual `mon.sp === toSp` from server!)
+      if (evolveChain.length > 0) {
         let evolvedTo: string | null = null;
-        for (const toSp of command.evolveChain) {
-          if (typeof toSp !== "string" || !toSp) continue;
-          const curSp = findMon(uid)?.mon?.sp;
+        for (const toSp of evolveChain) {
+          const curSp = findMonInStore(uid)?.mon?.sp;
           if (curSp === toSp) continue;
           if (!sendToSocket({ type: "poke-action", action: { op: "evolve", uid, to: toSp } })) {
             reply(false, "Conexão perdida durante a evolução.");
             return;
           }
+          const evoOk = await waitForState(() => findMonInStore(uid)?.mon?.sp === toSp, 2500);
+          if (!evoOk) {
+            emitSnapshotNow();
+            reply(false, `Evolução para ${toSp} não confirmada pelo servidor (verifique nível e Pedras/Magic Token).`);
+            return;
+          }
           evolvedTo = toSp;
-          await wait(320);
+          await wait(140);
         }
-        if (evolvedTo) doneParts.push(`evolução enviada`);
+        if (evolvedTo) doneParts.push(`evoluído p/ ${evolvedTo}`);
       }
 
-      // 5. Optional Equip Team + Lead + Move Rules + Switch Hunt
+      // 5. Optional Equip Team (strict unique-species deduplication!) + Lead + Move Rules + Switch Hunt
       if (Array.isArray(command.equipPartyUids) && command.equipPartyUids.length > 0) {
-        sendToSocket({
-          type: "poke-action",
-          action: { op: "party-set", uids: command.equipPartyUids, pin: true },
-        });
-        await wait(140);
-        doneParts.push("time equipado");
+        const cleanUids = dedupePartyUidsBySpecies(
+          command.equipPartyUids as number[],
+          command.equipLeadUid as number | undefined
+        );
+        if (cleanUids.length > 0) {
+          sendToSocket({
+            type: "poke-action",
+            action: { op: "party-set", uids: cleanUids, pin: true },
+          });
+          await wait(140);
+          doneParts.push("time equipado");
+        }
       }
       if (typeof command.equipLeadUid === "number") {
         sendToSocket({
@@ -1709,7 +2054,27 @@ if (!BRIDGE_ALREADY_ACTIVE) window.addEventListener("message", async (ev: Messag
           : "Upgrade já estava aplicado no PokéHunt!"
       );
     } else if (command.kind === "poke-op" && command.action) {
-      const ok = sendToSocket({ type: "poke-action", action: command.action });
+      const act = command.action as Record<string, unknown>;
+      // Enforce unique-species guard on `to-party` from RosterView (F1 + P5!)
+      if (act.op === "to-party" && typeof act.uid === "number") {
+        const targetInfo = findMonInStore(act.uid);
+        const targetSp = typeof targetInfo?.mon?.sp === "string" ? targetInfo.mon.sp : null;
+        const curParty = Array.isArray(store.pokeState?.party)
+          ? (store.pokeState!.party as Record<string, unknown>[])
+          : [];
+        if (targetSp && curParty.some((m) => m.sp === targetSp && m.uid !== act.uid)) {
+          reply(false, `Você já tem um ${targetSp} no time (máximo 1 por espécie no PokéHunt).`);
+          return;
+        }
+      }
+      if (act.op === "to-box") {
+        const curParty = Array.isArray(store.pokeState?.party) ? (store.pokeState!.party as unknown[]) : [];
+        if (curParty.length <= 1) {
+          reply(false, "Você não pode remover o único Pokémon restante do time.");
+          return;
+        }
+      }
+      const ok = sendToSocket({ type: "poke-action", action: act });
       reply(ok, ok ? "Ação executada no PokéHunt!" : "Falha ao executar ação.");
     }
   } catch (err) {

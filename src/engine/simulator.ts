@@ -11,6 +11,7 @@ import {
   calcPokehuntForce,
   calcTrainerTreeBonuses,
   calcXpLevelMult,
+  effectiveLevelOf,
   evaluateTeamSynergies,
   evoRoot,
   getLiveEvolutions,
@@ -340,13 +341,14 @@ export function simulateTeamOnHunt(
     };
   }
   const trainerLv = overrideTrainerLevel ?? player.trainerLevel;
+  const effLeadLv = effectiveLevelOf(lead, trainerLv);
   const leadSp = getSpecies(lead.sp);
   const synergy = evaluateTeamSynergies(party, activeIndex);
   const tree = precomputedTree ?? calcTrainerTreeBonuses(player.trainerTree);
 
   const wild = getCachedHuntStats(hunt);
   const packAvg = wild.packAvg;
-  const combatScale = calcCombatLevelScale(hunt.calcLv, lead.lv);
+  const combatScale = calcCombatLevelScale(hunt.calcLv, effLeadLv);
   // Exact PokéHunt level-gap damage rule (`1 / Math.max(1, D1)`): ONLY penalizes underleveled mons; zero phantom overlevel buff!
   const levelOffenseMult = combatScale <= 1 ? 1.0 : 1 / combatScale;
 
@@ -376,7 +378,7 @@ export function simulateTeamOnHunt(
     let weightedEffDmg = 0;
     let weightedEff = 0;
     for (const { sp, weight, wildHp } of wild.spawnSpecies) {
-      const rawHit = calcMoveDamage(lead, move, sp.types, typeBonus) * globalDmgMult * critMult;
+      const rawHit = calcMoveDamage(lead, move, sp.types, typeBonus, trainerLv) * globalDmgMult * critMult;
       const eff = pokehuntTypeMult(move.type, sp.types);
       weightedRawDmg += rawHit * accMult * weight;
       weightedEffDmg += applyOverkill(rawHit, wildHp) * accMult * weight;
@@ -432,8 +434,8 @@ export function simulateTeamOnHunt(
     const worstEnemyType = Math.max(...sp.types.map((t) => pokehuntTypeMult(t, leadSp.types)));
     avgIncomingTypeMult += worstEnemyType * weight;
   }
-  const leadHp = calcHuntHp(lead);
-  const leadMit = calcDefMitigation(lead);
+  const leadHp = calcHuntHp(lead, trainerLv);
+  const leadMit = calcDefMitigation(lead, trainerLv);
   const duroMult = Math.max(0.5, 1 - synergy.totalDefenseBonus);
   const dodgeMult = Math.max(0.75, 1 - synergy.totalDodgeBonus);
   const incomingDps =
@@ -467,9 +469,9 @@ export function simulateTeamOnHunt(
     walkSecPerKill = walkSecPerPack / packAvg;
   }
 
-  // Smooth Risk Model (respects survivalSec, pack size, level delta, and Xo danger!)
-  const lvDiff = hunt.calcLv - lead.lv; // positive when underleveled
-  const overLv = lead.lv - hunt.calcLv; // positive when overleveled (matches PokéHunt $o)
+  // Smooth Risk Model (respects survivalSec, pack size, effective level delta, and Xo danger!)
+  const lvDiff = hunt.calcLv - effLeadLv; // positive when underleveled
+  const overLv = effLeadLv - hunt.calcLv; // positive when overleveled (matches PokéHunt $o)
   const fightSecPerPack = fightSecPerKill * packAvg;
   const xoDanger = hunt.bench
     ? overLv >= 15
@@ -643,11 +645,13 @@ function pruneBenchPool(
   for (const m of allPokemon) {
     if (m.uid === lead.uid || m.sp === lead.sp) continue;
     const prev = bestBySpecies.get(m.sp);
+    const mEffLv = effectiveLevelOf(m, trainerLevel);
+    const prevEffLv = prev ? effectiveLevelOf(prev, trainerLevel) : -1;
     if (
       !prev ||
-      m.lv > prev.lv ||
-      (m.lv === prev.lv && tierRankNum(m) > tierRankNum(prev)) ||
-      (m.lv === prev.lv && tierRankNum(m) === tierRankNum(prev) && (m.fu ?? 0) > (prev.fu ?? 0))
+      mEffLv > prevEffLv ||
+      (mEffLv === prevEffLv && tierRankNum(m) > tierRankNum(prev)) ||
+      (mEffLv === prevEffLv && tierRankNum(m) === tierRankNum(prev) && (m.fu ?? 0) > (prev.fu ?? 0))
     ) {
       bestBySpecies.set(m.sp, m);
     }
@@ -1023,12 +1027,12 @@ function explainBenchMember(
     mon,
     species,
     tier: tierOf(mon),
-    force: calcPokehuntForce(mon, spawnIds),
+    force: calcPokehuntForce(mon, spawnIds, undefined, player.trainerLevel),
     upliftPct: Math.max(0, upliftPct),
     reasons,
     reasonText,
-    isLowLevel: mon.lv < Math.max(1, player.trainerLevel - 10),
-    upgradeHint: getBenchUpgradeHint(mon, player.trainerLevel),
+    isLowLevel: mon.lv < Math.max(1, Math.min(100, player.trainerLevel) - 10),
+    upgradeHint: getBenchUpgradeHint(mon, Math.min(100, player.trainerLevel)),
   };
 }
 
@@ -1039,16 +1043,20 @@ function computeLeadCapProgress(
   trainerLevel: number,
   speciesName: string
 ): { leadIsCapped: boolean; leadLevelsPerHour: number; headline: string; subtext: string } {
-  if (lead.lv >= trainerLevel) {
+  const effectiveCap = Math.min(100, trainerLevel);
+  if (lead.lv >= effectiveCap) {
     return {
       leadIsCapped: true,
       leadLevelsPerHour: 0,
       headline: "no teto",
-      subtext: `${speciesName} já está no seu nível`,
+      subtext:
+        lead.lv >= 100
+          ? `${speciesName} já está no nível máximo (100)`
+          : `${speciesName} já está no seu nível`,
     };
   }
   const curXp = Math.max(lead.xp ?? xpForPokemonLevel(growth, lead.lv), xpForPokemonLevel(growth, lead.lv));
-  const capXp = xpForPokemonLevel(growth, trainerLevel);
+  const capXp = xpForPokemonLevel(growth, effectiveCap);
   const xpToCap = Math.max(1, capXp - curXp);
 
   if (pokemonXpPerHour <= 0) {
@@ -1062,30 +1070,30 @@ function computeLeadCapProgress(
 
   if (pokemonXpPerHour >= xpToCap) {
     const mins = Math.max(1, Math.round((xpToCap / pokemonXpPerHour) * 60));
-    const candiesToCap = trainerLevel - lead.lv;
+    const candiesToCap = effectiveCap - lead.lv;
     return {
       leadIsCapped: false,
       leadLevelsPerHour: candiesToCap,
       headline: `teto em ${mins} min`,
-      subtext: `${speciesName} (Nv ${lead.lv} → ${trainerLevel}) ou ${candiesToCap} Rare Candies`,
+      subtext: `${speciesName} (Nv ${lead.lv} → ${effectiveCap}) ou ${candiesToCap} Rare Candies`,
     };
   }
 
   const xpAfter1h = curXp + pokemonXpPerHour;
   let lv = lead.lv;
-  while (lv < trainerLevel && xpForPokemonLevel(growth, lv + 1) <= xpAfter1h) {
+  while (lv < effectiveCap && xpForPokemonLevel(growth, lv + 1) <= xpAfter1h) {
     lv++;
   }
   const baseCur = xpForPokemonLevel(growth, lv);
   const nextReq = Math.max(1, xpForPokemonLevel(growth, lv + 1) - baseCur);
-  const frac = lv < trainerLevel ? (xpAfter1h - baseCur) / nextReq : 0;
+  const frac = lv < effectiveCap ? (xpAfter1h - baseCur) / nextReq : 0;
   const gained = Math.round((lv + frac - lead.lv) * 10) / 10;
 
   return {
     leadIsCapped: false,
     leadLevelsPerHour: gained,
     headline: `+${gained.toFixed(1).replace(".", ",")} nv/h`,
-    subtext: `chega ao Nv ${Math.min(trainerLevel, Math.floor(lead.lv + gained))} em 1h · ${trainerLevel - lead.lv} candies p/ teto`,
+    subtext: `chega ao Nv ${Math.min(effectiveCap, Math.floor(lead.lv + gained))} em 1h · ${effectiveCap - lead.lv} candies p/ teto`,
   };
 }
 
@@ -1129,7 +1137,7 @@ export function buildHuntAnalysis(
       : 0;
 
   const leadSpecies = getSpecies(lead.sp);
-  const leadForce = calcPokehuntForce(lead, wild.spawnIds);
+  const leadForce = calcPokehuntForce(lead, wild.spawnIds, undefined, player.trainerLevel);
   const teamForce = leadForce + benchContributions.reduce((acc, b) => acc + b.force, 0);
 
   const capProg = computeLeadCapProgress(
@@ -1306,7 +1314,7 @@ export function analyzeSingleHunt(
 ): HuntAnalysis | null {
   const allPokemon = [...player.party, ...player.box];
   if (allPokemon.length === 0) return null;
-  const leads = selectDiverseCandidateLeads(allPokemon, hunt);
+  const leads = selectDiverseCandidateLeads(allPokemon, hunt, player.trainerLevel);
   const tree = calcTrainerTreeBonuses(player.trainerTree);
 
   let bestLead = leads[0] ?? allPokemon[0];
@@ -1327,11 +1335,15 @@ export function analyzeSingleHunt(
 }
 
 // Type-aware, deduplicated candidate leads: ALWAYS tests top raw carries PLUS the strongest counter of EVERY type!
-function selectDiverseCandidateLeads(allPokemon: PokeMon[], specificHunt?: HuntData): PokeMon[] {
+function selectDiverseCandidateLeads(
+  allPokemon: PokeMon[],
+  specificHunt?: HuntData,
+  trainerLevel?: number
+): PokeMon[] {
   const bestPerSpecies = new Map<string, { mon: PokeMon; score: number; sp: SpeciesData }>();
   for (const m of allPokemon) {
-    const atk = calcHuntAtkStat(m);
-    const hp = calcHuntHp(m);
+    const atk = calcHuntAtkStat(m, undefined, trainerLevel);
+    const hp = calcHuntHp(m, trainerLevel);
     const speFactor = 2000 / calcAttackIntervalMs(m);
     const score = atk * Math.sqrt(hp) * speFactor;
     const prev = bestPerSpecies.get(m.sp);
@@ -1395,7 +1407,7 @@ export function analyzeAllHunts(
   if (allPokemon.length === 0) return [];
 
   const tree = calcTrainerTreeBonuses(player.trainerTree);
-  const candidateLeads = selectDiverseCandidateLeads(allPokemon);
+  const candidateLeads = selectDiverseCandidateLeads(allPokemon, undefined, player.trainerLevel);
 
   const effLv = Math.min(100, player.trainerLevel);
   const targetHunts = includeAllHunts

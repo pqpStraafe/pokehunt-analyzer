@@ -202,11 +202,16 @@ export interface GymReadiness {
   note: string;
 }
 
-function gymMatchupScore(mon: PokeMon, enemyTeam: { sp: string; lv: number }[], recLv: number): { score: number; edge: number } {
+function gymMatchupScore(
+  mon: PokeMon,
+  enemyTeam: { sp: string; lv: number }[],
+  recLv: number,
+  trainerCap: number
+): { score: number; edge: number } {
   const sp = getSpecies(mon.sp);
-  // Gyms cap effective Pokémon level at 100 (`ia = 100`) and apply D1 under-level penalty!
-  const effLv = Math.min(100, mon.lv);
-  const cappedMon: PokeMon = mon.lv > 100 ? { ...mon, lv: 100 } : mon;
+  // Gyms cap effective Pokémon level at min(100, trainerLevel) and apply D1 under-level penalty!
+  const cap = Math.min(100, trainerCap);
+  const effLv = Math.min(cap, mon.lv);
   const nf = effLv < recLv ? calcCombatLevelScale(recLv, effLv) : 1;
   let outAvg = 0;
   let inAvg = 0;
@@ -221,17 +226,20 @@ function gymMatchupScore(mon: PokeMon, enemyTeam: { sp: string; lv: number }[], 
   outAvg /= enemyTeam.length;
   inAvg /= enemyTeam.length;
   const edge = Math.sqrt(outAvg / inAvg);
-  const baseForce = calcPokehuntForce(cappedMon);
+  const baseForce = calcPokehuntForce(mon, [], undefined, cap);
   return { score: Math.round((baseForce * edge) / nf), edge: Math.round(edge * 100) / 100 };
 }
 
 export function evaluateGyms(player: PlayerState): GymReadiness[] {
   const allMons = [...player.party, ...player.box];
-  // Deduplicate by species keeping strongest copy for Gym battles
+  const cap = Math.min(100, player.trainerLevel);
+  // Deduplicate by species keeping strongest effective copy for Gym battles
   const bySpecies = new Map<string, PokeMon>();
   for (const m of allMons) {
     const prev = bySpecies.get(m.sp);
-    if (!prev || calcPokehuntForce(m) > calcPokehuntForce(prev)) bySpecies.set(m.sp, m);
+    if (!prev || calcPokehuntForce(m, [], undefined, cap) > calcPokehuntForce(prev, [], undefined, cap)) {
+      bySpecies.set(m.sp, m);
+    }
   }
   const uniqueMons = [...bySpecies.values()];
 
@@ -247,7 +255,7 @@ export function evaluateGyms(player: PlayerState): GymReadiness[] {
     const slots = gym.team.length;
     const ranked = uniqueMons
       .map((mon) => {
-        const res = gymMatchupScore(mon, gym.team, gym.recLv);
+        const res = gymMatchupScore(mon, gym.team, gym.recLv, cap);
         return { mon, effectiveScore: res.score, typeEdge: res.edge };
       })
       .sort((a, b) => b.effectiveScore - a.effectiveScore)
@@ -778,7 +786,8 @@ function extractUnconditionalVidaThreshold(rule: PotionRule): number | null {
 }
 
 function rulesAreEquivalent(a: PotionRule[], b: PotionRule[]): boolean {
-  // Compare the ordered ACTIVE (on: true) potions in the 3-slot HUD bar (OFF slot positions don't affect behavior!)
+  // Compare the ordered ACTIVE (on: true) potions in the 3-slot HUD bar using UNCONDITIONAL thresholds
+  // so restrictive AND rules (e.g. [vida<=78, vivos<=1]) are NEVER falsely treated as optimal!
   const activeA = a.slice(0, 3).filter((r) => r.on);
   const activeB = b.slice(0, 3).filter((r) => r.on);
   if (activeA.length !== activeB.length) return false;
@@ -786,8 +795,8 @@ function rulesAreEquivalent(a: PotionRule[], b: PotionRule[]): boolean {
     const ra = activeA[i];
     const rb = activeB[i];
     if (ra.pocao !== rb.pocao) return false;
-    const va = extractVidaThreshold(ra);
-    const vb = extractVidaThreshold(rb);
+    const va = extractUnconditionalVidaThreshold(ra);
+    const vb = extractUnconditionalVidaThreshold(rb);
     if (va === null || vb === null || Math.abs(va - vb) > 6) return false;
   }
   const extraOnA = a.slice(3).some((r) => r.on);

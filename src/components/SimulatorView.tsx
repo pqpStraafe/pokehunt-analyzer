@@ -73,20 +73,6 @@ export const SimulatorView: React.FC<Props> = ({
     [huntId]
   );
 
-  const relevantHunts = useMemo(() => {
-    const effLv = Math.min(100, player.trainerLevel);
-    const list = DB.hunts.filter(
-      (h) =>
-        h.calcLv >= Math.max(1, effLv - 20) &&
-        h.calcLv <= effLv + 20
-    );
-    const selected = HUNT_MAP.get(huntId);
-    if (selected && !list.some((h) => h.id === selected.id)) {
-      return [selected, ...list];
-    }
-    return list;
-  }, [player.trainerLevel, huntId]);
-
   const baseSpecies = baseMon ? getSpecies(baseMon.sp) : null;
   const maxFu = baseMon ? maxFusionOf({ ...baseMon, sh: forceShiny || baseMon.sh }) : 0;
   const evoTarget = useMemo(() => {
@@ -95,16 +81,18 @@ export const SimulatorView: React.FC<Props> = ({
     return liveEvos[0] ? SPECIES_MAP.get(liveEvos[0].to) ?? null : null;
   }, [baseMon]);
 
+  // Respect PokéHunt Lv 100 Pokémon level cap in both current-cap and future-trainer-cap modes!
+  const currentCap = Math.min(100, player.trainerLevel);
   const maxAddLevels = baseMon
     ? scaleTrainerLevel
-      ? Math.max(0, Math.min(30, Math.max(100, baseMon.lv) - baseMon.lv))
-      : Math.max(0, Math.min(30, Math.max(player.trainerLevel, baseMon.lv) - baseMon.lv))
+      ? Math.max(0, Math.min(30, 100 - baseMon.lv))
+      : Math.max(0, Math.min(30, currentCap - baseMon.lv))
     : 0;
 
   const simMon: PokeMon | null = useMemo(() => {
     if (!baseMon) return null;
     const clampedAdd = Math.min(addLevels, maxAddLevels);
-    const nextLv = Math.max(baseMon.lv, baseMon.lv + clampedAdd);
+    const nextLv = Math.min(100, Math.max(baseMon.lv, baseMon.lv + clampedAdd));
     const nextSp = simulateEvolution && evoTarget ? evoTarget.id : baseMon.sp;
     const movesChanged = nextSp !== baseMon.sp || clampedAdd > 0;
     const minFu = baseMon.fu ?? 0;
@@ -123,12 +111,39 @@ export const SimulatorView: React.FC<Props> = ({
     };
   }, [baseMon, addLevels, maxAddLevels, simulateEvolution, evoTarget, targetFusion, maxFu, forceShiny]);
 
+  const relevantHunts = useMemo(() => {
+    const effLv = Math.min(100, player.trainerLevel);
+    const simLv = Math.min(100, simMon?.lv ?? effLv);
+    const hi = Math.min(100, Math.max(effLv, simLv) + 20);
+    const lo = Math.max(1, effLv - 20);
+    const list = DB.hunts.filter((h) => h.calcLv >= lo && h.calcLv <= hi);
+    const selected = HUNT_MAP.get(huntId);
+    if (selected && !list.some((h) => h.id === selected.id)) {
+      return [selected, ...list];
+    }
+    return list;
+  }, [player.trainerLevel, simMon?.lv, huntId]);
+
+  // Split `beforeSim` from `afterSim` so dragging sliders NEVER recomputes the baseline bench!
+  const beforeSim = useMemo(() => {
+    if (!baseMon || !hunt) return null;
+    const benchBefore = optimizeBenchForHunt(hunt, baseMon, allMons, player, "trainer_xp", benchPolicy);
+    return simulateTeamOnHunt(hunt, [baseMon, ...benchBefore], 0, player);
+  }, [baseMon, hunt, allMons, player, benchPolicy]);
+
   const simResult = useMemo(() => {
-    if (!baseMon || !simMon || !hunt) return null;
+    if (!baseMon || !simMon || !hunt || !beforeSim) return null;
+    const isUnchanged =
+      simMon.sp === baseMon.sp &&
+      simMon.lv === baseMon.lv &&
+      (simMon.fu ?? 0) === (baseMon.fu ?? 0) &&
+      Boolean(simMon.sh) === Boolean(baseMon.sh) &&
+      !scaleTrainerLevel;
+    if (isUnchanged) return { before: beforeSim, after: beforeSim };
+
     const afterPlayer: PlayerState = scaleTrainerLevel
       ? { ...player, trainerLevel: Math.max(player.trainerLevel, simMon.lv) }
       : player;
-    const benchBefore = optimizeBenchForHunt(hunt, baseMon, allMons, player, "trainer_xp", benchPolicy);
     const benchAfter = optimizeBenchForHunt(
       hunt,
       simMon,
@@ -137,10 +152,9 @@ export const SimulatorView: React.FC<Props> = ({
       "trainer_xp",
       benchPolicy
     );
-    const before = simulateTeamOnHunt(hunt, [baseMon, ...benchBefore], 0, player);
     const after = simulateTeamOnHunt(hunt, [simMon, ...benchAfter], 0, afterPlayer);
-    return { before, after };
-  }, [baseMon, simMon, hunt, allMons, player, benchPolicy, scaleTrainerLevel]);
+    return { before: beforeSim, after };
+  }, [baseMon, simMon, hunt, beforeSim, allMons, player, benchPolicy, scaleTrainerLevel]);
 
   if (!baseMon || !baseSpecies || !simMon || !hunt || !simResult) {
     return (

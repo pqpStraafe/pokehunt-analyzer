@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Award,
   Check,
@@ -6,9 +6,11 @@ import {
   Download,
   FlaskConical,
   Lightbulb,
+  Loader2,
   PanelRightClose,
   PanelRightOpen,
   Plug,
+  RefreshCw,
   Sparkles,
   Trophy,
   Users,
@@ -16,6 +18,7 @@ import {
 } from "lucide-react";
 import { DEMO_PLAYER_STATE } from "./data/demoState";
 import { evaluateRoster, generateActionableAdvice } from "./engine/advisor";
+import { evaluateBalls, sanitizeBallRules } from "./engine/ballAdvisor";
 import { computeHyperXpPlan } from "./engine/hyperXp";
 import {
   isRunningInExtension,
@@ -39,11 +42,19 @@ import type {
   PlacarCategory,
   PlacarSnapshot,
 } from "./engine/liveMetaTypes";
-import { HUNT_MAP, formatMonLabel, getSpecies } from "./engine/pokehuntMath";
+import {
+  HUNT_MAP,
+  STONE_LABEL_PT,
+  checkRequiredStones,
+  formatMonLabel,
+  getRequiredEvolutionStone,
+  getSpecies,
+} from "./engine/pokehuntMath";
 import { evaluatePotions, generateOptimalAutoSwitch } from "./engine/progression";
 import { analyzeAllHunts, analyzeSingleHunt } from "./engine/simulator";
 import type {
   ActionableAdvice,
+  BallRule,
   BenchPolicy,
   HuntAnalysis,
   HyperXpStep,
@@ -52,20 +63,175 @@ import type {
   PlayerState,
   PokeMon,
 } from "./engine/types";
-import { AdvisorView } from "./components/AdvisorView";
-import { ConnectModal } from "./components/ConnectModal";
 import { HuntView } from "./components/HuntView";
-import { MetaRankingView } from "./components/MetaRankingView";
-import { ProgressView } from "./components/ProgressView";
-import { RosterView } from "./components/RosterView";
-import { SimulatorView } from "./components/SimulatorView";
+
+// P1: Code-split non-initial tabs & modal so cold open of Caçada stays minimal
+const RosterView = React.lazy(() =>
+  import("./components/RosterView").then((m) => ({ default: m.RosterView }))
+);
+const MetaRankingView = React.lazy(() =>
+  import("./components/MetaRankingView").then((m) => ({ default: m.MetaRankingView }))
+);
+const ProgressView = React.lazy(() =>
+  import("./components/ProgressView").then((m) => ({ default: m.ProgressView }))
+);
+const AdvisorView = React.lazy(() =>
+  import("./components/AdvisorView").then((m) => ({ default: m.AdvisorView }))
+);
+const SimulatorView = React.lazy(() =>
+  import("./components/SimulatorView").then((m) => ({ default: m.SimulatorView }))
+);
+const ConnectModal = React.lazy(() =>
+  import("./components/ConnectModal").then((m) => ({ default: m.ConnectModal }))
+);
 
 type TabId = "hunts" | "roster" | "meta" | "progress" | "advisor" | "simulator";
 
 const TAB_ORDER: TabId[] = ["hunts", "roster", "meta", "progress", "advisor", "simulator"];
 
+export interface SessionHistoryPoint {
+  at: number;
+  xph: number;
+}
+
+function hashStr(s: string): number {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
+  return h;
+}
+
+function hashMons(list: PokeMon[], includeXp: boolean): number {
+  let h = list.length * 31;
+  for (let i = 0; i < list.length; i++) {
+    const m = list[i];
+    h =
+      (h * 33 +
+        (m.uid ?? 0) +
+        hashStr(m.sp ?? "") +
+        (m.lv ?? 0) * 7 +
+        (m.fu ?? 0) * 19 +
+        (m.rf ?? 0) * 37 +
+        (m.sh ? 53 : 0) +
+        (m.ms ? 67 : 0) +
+        (m.fv ? 101 : 0) +
+        (m.fd ? 131 : 0) +
+        (m.lockTier ? 157 : 0) +
+        (m.nk ? hashStr(m.nk) : 0) +
+        (includeXp ? Math.floor((m.xp ?? 0) / 25) * 13 : 0)) |
+      0;
+  }
+  return h;
+}
+
+/**
+ * F6B: Complete UI state fingerprint (includes eqRules, xpScrollActive, pedras, ballRules,
+ * offlineHuntId, and sh/ms/fv/nk/fd/lockTier so NO real state update is ever dropped).
+ */
+function computeStateFingerprint(p: PlayerState): string {
+  const bestiaryTotal = Object.values(p.bestiary).reduce((a, b) => a + b, 0);
+  return [
+    p.source,
+    p.trainerName,
+    p.trainerLevel,
+    Math.round((p.trainerXpPct ?? -1) * 10),
+    p.trainerXp ?? -1,
+    p.currentHuntId ?? "",
+    p.offlineHuntId ?? "",
+    p.activeUid ?? "",
+    p.gold,
+    p.rareCandies,
+    p.premiumBonusPercent ?? 0,
+    p.scrollBonusPercent ?? 0,
+    p.guildBonusPercent ?? 0,
+    p.levelBonusPercent ?? 0,
+    p.bestiaryBonusPercent ?? 0,
+    p.hudXpBonusPercent ?? 0,
+    p.xphTabelaRatio ?? 0,
+    p.premium ? "1" : "0",
+    p.xpScrollActive ? "1" : "0",
+    p.badges,
+    p.beatenChallengers.length,
+    p.party
+      .map(
+        (m) =>
+          `${m.uid}:${m.sp}:${m.lv}:${Math.floor((m.xp ?? 0) / 25)}:${m.fu ?? 0}:${m.rf ?? 0}:${m.sh ? 1 : 0}:${m.ms ? 1 : 0}:${m.fv ? 1 : 0}:${m.fd ? 1 : 0}:${m.lockTier ? 1 : 0}:${m.nk ?? ""}:${JSON.stringify(m.gr ?? [])}`
+      )
+      .join(","),
+    hashMons(p.box, false),
+    JSON.stringify(p.trainerTree.n),
+    JSON.stringify(p.bestiaryClaimed),
+    bestiaryTotal,
+    JSON.stringify(p.eqRules ?? []),
+    JSON.stringify(p.potions ?? []),
+    JSON.stringify(p.pedras ?? {}),
+    JSON.stringify(p.ballRules ?? []),
+    JSON.stringify(p.ballBag ?? {}),
+    JSON.stringify(p.giftedBalls ?? {}),
+    p.listedUids?.length ?? 0,
+    p.dayCare?.frag ?? 0,
+    p.liveSession?.kills ?? 0,
+    p.liveSession?.trainerXpPerHour ?? 0,
+    p.liveSession?.profitPerHour ?? 0,
+    p.liveSession?.oakPerHour ?? 0,
+    p.liveSession?.spendPerHour ?? 0,
+    p.liveSession?.faints ?? 0,
+    p.liveSession?.caught ?? 0,
+    p.liveSession?.throws ?? 0,
+    p.liveSession?.isTrainerXp === false ? "P" : "T",
+  ].join("|");
+}
+
+/**
+ * F5: Structural simulation key — excludes high-frequency combat ticks (gold, trainerXp,
+ * party[].xp, liveSession, bestiary kill counts, updatedAt) so 239-hunt simulation NEVER
+ * recomputes on routine kills/XP ticks!
+ */
+function computeSimStructuralKey(p: PlayerState): string {
+  return [
+    p.source,
+    p.trainerName,
+    p.trainerLevel,
+    p.currentHuntId ?? "",
+    p.activeUid ?? "",
+    p.rareCandies,
+    p.premiumBonusPercent ?? 0,
+    p.scrollBonusPercent ?? 0,
+    p.guildBonusPercent ?? 0,
+    p.levelBonusPercent ?? 0,
+    p.bestiaryBonusPercent ?? 0,
+    p.hudXpBonusPercent ?? 0,
+    p.xphTabelaRatio ?? 0,
+    p.premium ? "1" : "0",
+    p.xpScrollActive ? "1" : "0",
+    p.badges,
+    p.party
+      .map(
+        (m) =>
+          `${m.uid}:${m.sp}:${m.lv}:${m.fu ?? 0}:${m.rf ?? 0}:${m.sh ? 1 : 0}:${m.ms ? 1 : 0}:${m.fv ? 1 : 0}:${m.fd ? 1 : 0}:${m.lockTier ? 1 : 0}:${m.nk ?? ""}:${JSON.stringify(m.gr ?? [])}`
+      )
+      .join(","),
+    hashMons(p.box, false),
+    JSON.stringify(p.trainerTree.n),
+    JSON.stringify(p.bestiaryClaimed),
+    JSON.stringify(p.pedras ?? {}),
+    JSON.stringify(p.eqRules ?? []),
+    p.listedUids?.join(",") ?? "",
+  ].join("|");
+}
+
+const LazyFallback = () => (
+  <div className="flex items-center justify-center gap-2 rounded-2xl border border-slate-200 bg-white p-10 text-xs font-bold text-slate-500">
+    <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
+    Carregando módulo...
+  </div>
+);
+
 export function App() {
+  const inExt = isRunningInExtension();
+
   const [player, setPlayer] = useState<PlayerState>(DEMO_PLAYER_STATE);
+  const [simPlayer, setSimPlayer] = useState<PlayerState>(DEMO_PLAYER_STATE);
+  const [awaitingLive, setAwaitingLive] = useState<boolean>(() => inExt);
   const [liveMeta, setLiveMeta] = useState<LiveMetaState>(EMPTY_LIVE_META);
   const [tab, setTab] = useState<TabId>("hunts");
   const [goal, setGoal] = useState<OptimizeGoal>("trainer_xp");
@@ -73,6 +239,7 @@ export function App() {
   const [showAllHunts, setShowAllHunts] = useState(false);
   const [selectedHuntId, setSelectedHuntId] = useState<string | null>(null);
   const [selectedMonUid, setSelectedMonUid] = useState<number | null>(null);
+  const [rosterSheetSeq, setRosterSheetSeq] = useState(0);
   const [connectOpen, setConnectOpen] = useState(false);
   const [docked, setDocked] = useState(false);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
@@ -84,9 +251,25 @@ export function App() {
     toLv: number;
     at: number;
   } | null>(null);
+  const [sessionHistory, setSessionHistory] = useState<{
+    huntId: string | null;
+    points: SessionHistoryPoint[];
+  }>({ huntId: null, points: [] });
+
+  // F2: Refs kept synchronized outside React state updaters (React 19 StrictMode pure!)
+  const playerRef = useRef<PlayerState>(player);
+  const lastFpRef = useRef<string>("");
+  const lastSimKeyRef = useRef<string>(computeSimStructuralKey(DEMO_PLAYER_STATE));
   const toastTimerRef = useRef<number | null>(null);
 
-  const inExt = isRunningInExtension();
+  const applyLocalPlayer = useCallback((next: PlayerState) => {
+    playerRef.current = next;
+    lastFpRef.current = computeStateFingerprint(next);
+    lastSimKeyRef.current = computeSimStructuralKey(next);
+    setPlayer(next);
+    setSimPlayer(next);
+    setAwaitingLive(false);
+  }, []);
 
   const showToast = useCallback((msg: string, ok = true) => {
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
@@ -96,6 +279,15 @@ export function App() {
       toastTimerRef.current = null;
     }, 4500);
   }, []);
+
+  // P2: Fallback timeout so extension mode never hangs on "Sincronizando..." if user is logged out
+  useEffect(() => {
+    if (!awaitingLive) return;
+    const t = window.setTimeout(() => {
+      setAwaitingLive(false);
+    }, 2500);
+    return () => window.clearTimeout(t);
+  }, [awaitingLive]);
 
   // Auto-expire recent level-up highlights after 30 seconds
   useEffect(() => {
@@ -117,68 +309,8 @@ export function App() {
     return () => window.clearInterval(timer);
   }, [recentLevelUps, trainerLevelUpBadge]);
 
-  // Listen for live state & dock updates from the Chrome Extension bridge
+  // Listen for live state & dock updates from the Chrome Extension / Userscript bridge
   useEffect(() => {
-    let lastFp = "";
-    const hashStr = (s: string) => {
-      let h = 5381;
-      for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) | 0;
-      return h;
-    };
-    const stateFingerprint = (p: PlayerState) => {
-      let boxHash = p.box.length * 31;
-      for (let i = 0; i < p.box.length; i++) {
-        const m = p.box[i];
-        boxHash =
-          (boxHash * 33 +
-            (m.uid ?? 0) +
-            hashStr(m.sp ?? "") +
-            (m.lv ?? 0) * 7 +
-            (m.fu ?? 0) * 19 +
-            (m.rf ?? 0) * 37 +
-            (m.fv ? 101 : 0)) |
-          0;
-      }
-      const bestiaryTotal = Object.values(p.bestiary).reduce((a, b) => a + b, 0);
-      return [
-        p.trainerName,
-        p.trainerLevel,
-        Math.round((p.trainerXpPct ?? -1) * 10),
-        p.currentHuntId ?? "",
-        p.activeUid ?? "",
-        p.gold,
-        p.rareCandies,
-        p.premiumBonusPercent ?? 0,
-        p.scrollBonusPercent ?? 0,
-        p.guildBonusPercent ?? 0,
-        p.levelBonusPercent ?? 0,
-        p.bestiaryBonusPercent ?? 0,
-        p.hudXpBonusPercent ?? 0,
-        p.xphTabelaRatio ?? 0,
-        p.premium ? "1" : "0",
-        p.badges,
-        p.beatenChallengers.length,
-        p.party
-          .map(
-            (m) =>
-              `${m.uid}:${m.sp}:${m.lv}:${Math.floor((m.xp ?? 0) / 25)}:${m.fu ?? 0}:${m.rf ?? 0}:${JSON.stringify(m.gr ?? [])}`
-          )
-          .join(","),
-        boxHash,
-        JSON.stringify(p.trainerTree.n),
-        JSON.stringify(p.bestiaryClaimed),
-        bestiaryTotal,
-        JSON.stringify(p.potions ?? []),
-        p.listedUids?.length ?? 0,
-        p.dayCare?.frag ?? 0,
-        p.liveSession?.kills ?? 0,
-        p.liveSession?.trainerXpPerHour ?? 0,
-        p.liveSession?.profitPerHour ?? 0,
-        p.liveSession?.faints ?? 0,
-        p.liveSession?.isTrainerXp === false ? "P" : "T",
-      ].join("|");
-    };
-
     const onMessage = (ev: MessageEvent) => {
       if (ev.data?.channel !== "pokehunt-analyzer-bridge") return;
       if (ev.data.type === "dock-state") {
@@ -189,7 +321,10 @@ export function App() {
         const { section, data } = ev.data;
         setLiveMeta((prev) => {
           if (section === "placar" && data && typeof data === "object") {
-            const d = data as { placar?: Partial<Record<PlacarCategory, PlacarSnapshot>>; serverTrainers?: number | null };
+            const d = data as {
+              placar?: Partial<Record<PlacarCategory, PlacarSnapshot>>;
+              serverTrainers?: number | null;
+            };
             return {
               ...prev,
               placar: { ...prev.placar, ...(d.placar ?? {}) },
@@ -217,7 +352,10 @@ export function App() {
           if (section === "marketBuckets" && data && typeof data === "object") {
             return {
               ...prev,
-              marketBuckets: { ...prev.marketBuckets, ...(data as Record<string, MarketBucketQuote>) },
+              marketBuckets: {
+                ...prev.marketBuckets,
+                ...(data as Record<string, MarketBucketQuote>),
+              },
               marketFeedAt: Date.now(),
             };
           }
@@ -226,47 +364,79 @@ export function App() {
         return;
       }
       if (ev.data.type === "snapshot") {
-        let switchedToLive = false;
-        let detectedTrainerUp: { fromLv: number; toLv: number } | null = null;
-        const detectedMonUps: { uid: number; mon: PokeMon; fromLv: number; toLv: number; evolvedFrom?: string; inParty: boolean }[] = [];
+        // F2: Pure diffing outside React setState updater (React 19 safe!)
+        const prev = playerRef.current;
+        if (prev.source === "import") return;
+        const next = normalizeRawSnapshot(ev.data.payload, prev);
+        if (!next) return;
 
-        setPlayer((prev) => {
-          // Do NOT overwrite an explicitly imported JSON snapshot until user clicks "Voltar ao Vivo"
-          if (prev.source === "import") return prev;
-          const next = normalizeRawSnapshot(ev.data.payload, prev);
-          if (!next) return prev;
-          const fp = stateFingerprint(next);
-          if (fp === lastFp && prev.source === "live") return prev;
-          lastFp = fp;
-          if (prev.source !== "live") {
-            switchedToLive = true;
-          } else if (prev.trainerName === next.trainerName) {
-            if (next.trainerLevel > prev.trainerLevel) {
-              detectedTrainerUp = { fromLv: prev.trainerLevel, toLv: next.trainerLevel };
-            }
-            const prevByUid = new Map<number, PokeMon>();
-            for (const m of prev.party) prevByUid.set(m.uid, m);
-            for (const m of prev.box) prevByUid.set(m.uid, m);
-            const partyUidSet = new Set(next.party.map((m) => m.uid));
-            for (const m of [...next.party, ...next.box]) {
-              const old = prevByUid.get(m.uid);
-              if (!old) continue;
-              const lvUp = m.lv > old.lv;
-              const evolved = m.sp !== old.sp;
-              if (lvUp || evolved) {
-                detectedMonUps.push({
-                  uid: m.uid,
-                  mon: m,
-                  fromLv: old.lv,
-                  toLv: m.lv,
-                  evolvedFrom: evolved ? old.sp : undefined,
-                  inParty: partyUidSet.has(m.uid),
-                });
-              }
+        const fp = computeStateFingerprint(next);
+        if (fp === lastFpRef.current && prev.source === "live") return;
+        lastFpRef.current = fp;
+        playerRef.current = next;
+
+        const switchedToLive = prev.source !== "live";
+        let detectedTrainerUp: { fromLv: number; toLv: number } | null = null;
+        const detectedMonUps: {
+          uid: number;
+          mon: PokeMon;
+          fromLv: number;
+          toLv: number;
+          evolvedFrom?: string;
+          inParty: boolean;
+        }[] = [];
+
+        if (!switchedToLive && prev.trainerName === next.trainerName) {
+          if (next.trainerLevel > prev.trainerLevel) {
+            detectedTrainerUp = { fromLv: prev.trainerLevel, toLv: next.trainerLevel };
+          }
+          const prevByUid = new Map<number, PokeMon>();
+          for (const m of prev.party) prevByUid.set(m.uid, m);
+          for (const m of prev.box) prevByUid.set(m.uid, m);
+          const partyUidSet = new Set(next.party.map((m) => m.uid));
+          for (const m of [...next.party, ...next.box]) {
+            const old = prevByUid.get(m.uid);
+            if (!old) continue;
+            const lvUp = m.lv > old.lv;
+            const evolved = m.sp !== old.sp;
+            if (lvUp || evolved) {
+              detectedMonUps.push({
+                uid: m.uid,
+                mon: m,
+                fromLv: old.lv,
+                toLv: m.lv,
+                evolvedFrom: evolved ? old.sp : undefined,
+                inParty: partyUidSet.has(m.uid),
+              });
             }
           }
-          return next;
-        });
+        }
+
+        // Commit fast UI state
+        setAwaitingLive(false);
+        setPlayer(next);
+
+        // F5: Only update heavy simulation state when structural fields actually changed!
+        const nextSimKey = computeSimStructuralKey(next);
+        if (nextSimKey !== lastSimKeyRef.current) {
+          lastSimKeyRef.current = nextSimKey;
+          setSimPlayer(next);
+        }
+
+        // P2: Ring-buffer live XP/h samples (max 20 points per hunt) for pure-SVG sparkline
+        if (next.liveSession && next.liveSession.trainerXpPerHour > 0) {
+          const now = Date.now();
+          const xph = Math.round(next.liveSession.trainerXpPerHour);
+          const huntId = next.currentHuntId ?? null;
+          setSessionHistory((hist) => {
+            const sameHunt = hist.huntId === huntId;
+            const pts = sameHunt ? hist.points : [];
+            const last = pts[pts.length - 1];
+            if (last && now - last.at < 4500 && last.xph === xph) return hist;
+            const updated = [...pts, { at: now, xph }].slice(-20);
+            return { huntId, points: updated };
+          });
+        }
 
         if (switchedToLive) {
           setSelectedHuntId(null);
@@ -276,16 +446,19 @@ export function App() {
         } else {
           const now = Date.now();
           if (detectedTrainerUp !== null) {
-            const tu = detectedTrainerUp as { fromLv: number; toLv: number };
-            setTrainerLevelUpBadge({ fromLv: tu.fromLv, toLv: tu.toLv, at: now });
-            showToast(`Treinador subiu para Nv ${tu.toLv}!`);
+            setTrainerLevelUpBadge({
+              fromLv: detectedTrainerUp.fromLv,
+              toLv: detectedTrainerUp.toLv,
+              at: now,
+            });
+            showToast(`Treinador subiu para Nv ${detectedTrainerUp.toLv}!`);
           }
           if (detectedMonUps.length > 0) {
-            setRecentLevelUps((prev) => {
-              const next = { ...prev };
+            setRecentLevelUps((prevUps) => {
+              const nextUps = { ...prevUps };
               for (const u of detectedMonUps) {
-                const existing = prev[u.uid];
-                next[u.uid] = {
+                const existing = prevUps[u.uid];
+                nextUps[u.uid] = {
                   fromLv: existing && now - existing.at < 30_000 ? existing.fromLv : u.fromLv,
                   toLv: u.toLv,
                   evolvedFrom: u.evolvedFrom ?? existing?.evolvedFrom,
@@ -293,7 +466,7 @@ export function App() {
                   at: now,
                 };
               }
-              return next;
+              return nextUps;
             });
             const evo = detectedMonUps.find((u) => u.evolvedFrom);
             const partyUps = detectedMonUps.filter((u) => u.inParty);
@@ -304,9 +477,7 @@ export function App() {
             } else if (partyUps.length === 1 && detectedTrainerUp === null) {
               showToast(`${formatMonLabel(partyUps[0].mon)} subiu para Nv ${partyUps[0].toLv}!`);
             } else if (partyUps.length > 1 && detectedTrainerUp === null) {
-              showToast(
-                `${partyUps.length} Pokémon do time subiram de nível!`
-              );
+              showToast(`${partyUps.length} Pokémon do time subiram de nível!`);
             }
           }
         }
@@ -356,6 +527,14 @@ export function App() {
     return res;
   }, [showToast]);
 
+  const handleReloadApp = useCallback(
+    async (version: string) => {
+      showToast(`Atualizando painel para v${version}...`);
+      await sendLiveCommand({ kind: "reload-app", version });
+    },
+    [showToast]
+  );
+
   // Keyboard shortcuts: 1-6 switch tabs (never on Ctrl/Alt/Meta or while modal is open), Esc closes modal or drawer
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -382,32 +561,65 @@ export function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, [connectOpen, inExt]);
 
-  // Decoupled heavy memos: clicking a hunt in the list NEVER recomputes all 239 hunts!
+  // F5: Heavy simulations depend ONLY on `simPlayer` (structural changes only — 0ms on XP/gold ticks!)
   const analyses = useMemo(
-    () => analyzeAllHunts(player, goal, showAllHunts, benchPolicy),
-    [player, goal, showAllHunts, benchPolicy]
+    () => analyzeAllHunts(simPlayer, goal, showAllHunts, benchPolicy),
+    [simPlayer, goal, showAllHunts, benchPolicy]
   );
 
-  // Instant 0ms active hunt lookup (with on-demand single-hunt optimization + full forecast if outside main slice)
   const activeAnalysis = useMemo(() => {
     if (analyses.length === 0) return null;
     if (!selectedHuntId) return analyses[0];
     const existing = analyses.find((a) => a.hunt.id === selectedHuntId);
     if (existing) return existing;
     const hunt = HUNT_MAP.get(selectedHuntId);
-    return hunt ? analyzeSingleHunt(hunt, player, goal, benchPolicy, analyses) ?? analyses[0] : analyses[0];
-  }, [analyses, selectedHuntId, player, goal, benchPolicy]);
+    return hunt
+      ? analyzeSingleHunt(hunt, simPlayer, goal, benchPolicy, analyses) ?? analyses[0]
+      : analyses[0];
+  }, [analyses, selectedHuntId, simPlayer, goal, benchPolicy]);
 
   const hyperPlan = useMemo(
-    () => computeHyperXpPlan(player, analyses, benchPolicy),
-    [player, analyses, benchPolicy]
+    () => computeHyperXpPlan(simPlayer, analyses, benchPolicy),
+    [simPlayer, analyses, benchPolicy]
   );
 
-  const roster = useMemo(() => evaluateRoster(player, analyses), [player, analyses]);
+  const baseRoster = useMemo(() => evaluateRoster(simPlayer, analyses), [simPlayer, analyses]);
+
+  // F5: Cheap O(N) live XP/fav/party overlay so RosterView bars stay real-time without recalculating DPS/power
+  const roster = useMemo(() => {
+    if (player === simPlayer) return baseRoster;
+    const liveByUid = new Map<number, PokeMon>();
+    const partySet = new Set<number>();
+    for (const m of player.party) {
+      liveByUid.set(m.uid, m);
+      partySet.add(m.uid);
+    }
+    for (const m of player.box) {
+      liveByUid.set(m.uid, m);
+    }
+    return baseRoster.map((ev) => {
+      const liveMon = liveByUid.get(ev.mon.uid);
+      if (!liveMon) return ev;
+      if (
+        liveMon.xp === ev.mon.xp &&
+        liveMon.fv === ev.mon.fv &&
+        partySet.has(ev.mon.uid) === ev.inParty &&
+        (player.activeUid === ev.mon.uid) === ev.isActive
+      ) {
+        return ev;
+      }
+      return {
+        ...ev,
+        mon: liveMon,
+        inParty: partySet.has(ev.mon.uid),
+        isActive: player.activeUid === ev.mon.uid,
+      };
+    });
+  }, [baseRoster, player, simPlayer]);
 
   const advice = useMemo(
-    () => generateActionableAdvice(player, analyses, roster, hyperPlan),
-    [player, analyses, roster, hyperPlan]
+    () => generateActionableAdvice(player, analyses, baseRoster, hyperPlan),
+    [player, analyses, baseRoster, hyperPlan]
   );
 
   const highAdviceCount = advice.filter((a) => a.priority === "alta").length;
@@ -435,7 +647,7 @@ export function App() {
 
     const all = [...player.party, ...player.box];
     const uidSet = new Set(uids);
-    setPlayer({
+    applyLocalPlayer({
       ...player,
       party: uids
         .map((id) => all.find((m) => m.uid === id))
@@ -469,7 +681,7 @@ export function App() {
 
     const all = [...player.party, ...player.box];
     const uidSet = new Set(uids);
-    setPlayer({
+    applyLocalPlayer({
       ...player,
       party: uids
         .map((id) => all.find((m) => m.uid === id))
@@ -494,7 +706,7 @@ export function App() {
       showToast(res.message, res.ok);
       return;
     }
-    setPlayer({
+    applyLocalPlayer({
       ...player,
       party: player.party.map((m) => (m.uid === analysis.lead.uid ? { ...m, gr: moveRules } : m)),
       box: player.box.map((m) => (m.uid === analysis.lead.uid ? { ...m, gr: moveRules } : m)),
@@ -513,7 +725,7 @@ export function App() {
       showToast(res.message, res.ok);
       return;
     }
-    setPlayer({ ...player, eqRules: eq });
+    applyLocalPlayer({ ...player, eqRules: eq });
     showToast("Auto-Switch anti-wipe configurado (mantém titular > 28% HP e troca p/ reserva)!");
   };
 
@@ -524,8 +736,30 @@ export function App() {
       showToast(res.message, res.ok);
       return;
     }
-    setPlayer({ ...player, potions: audit.recommendedRules });
+    applyLocalPlayer({ ...player, potions: audit.recommendedRules });
     showToast(`Poções ajustadas: ${audit.recommendedSummary}`);
+  };
+
+  const handleApplyBolas = async (rules: BallRule[], label?: string) => {
+    const safeRules = sanitizeBallRules(rules);
+    if (player.source === "live" && inExt) {
+      const res = await sendLiveCommand({ kind: "apply-bolas", bolas: safeRules });
+      showToast(res.ok && label ? `Pokébolas aplicadas (${label})!` : res.message, res.ok);
+      return;
+    }
+    applyLocalPlayer({ ...player, ballRules: safeRules });
+    showToast(`Demo: regras de Pokébolas aplicadas${label ? ` (${label})` : ""}!`);
+  };
+
+  const handleSetOfflineHunt = async (huntId: string) => {
+    const hName = HUNT_MAP.get(huntId)?.name ?? huntId;
+    if (player.source === "live" && inExt) {
+      const res = await sendLiveCommand({ kind: "set-offline-hunt", hunt: huntId });
+      showToast(res.ok ? `Caçada Offline sincronizada para ${hName}!` : res.message, res.ok);
+      return;
+    }
+    applyLocalPlayer({ ...player, offlineHuntId: huntId });
+    showToast(`Demo: Caçada Offline definida para ${hName}!`);
   };
 
   const handleEquipGymTeam = async (mons: PokeMon[], gymName: string) => {
@@ -542,7 +776,7 @@ export function App() {
     }
     const all = [...player.party, ...player.box];
     const uidSet = new Set(uids);
-    setPlayer({
+    applyLocalPlayer({
       ...player,
       party: uids.map((id) => all.find((m) => m.uid === id)).filter((m): m is PokeMon => Boolean(m)),
       box: all.filter((m) => !uidSet.has(m.uid)),
@@ -556,6 +790,66 @@ export function App() {
       const res = await sendLiveCommand({ kind: "poke-op", action });
       showToast(res.ok ? label : res.message, res.ok);
       return;
+    }
+    // Demo mode support for P5 reversible Roster operations
+    const op = action.op;
+    const uid = typeof action.uid === "number" ? action.uid : null;
+    if (uid !== null) {
+      if (op === "fav") {
+        const nextFav = typeof action.on === "boolean" ? action.on : undefined;
+        applyLocalPlayer({
+          ...player,
+          party: player.party.map((m) =>
+            m.uid === uid ? { ...m, fv: nextFav !== undefined ? nextFav : !m.fv } : m
+          ),
+          box: player.box.map((m) =>
+            m.uid === uid ? { ...m, fv: nextFav !== undefined ? nextFav : !m.fv } : m
+          ),
+        });
+        showToast(`Demo: ${label}`);
+        return;
+      }
+      if (op === "set-active" && player.party.some((m) => m.uid === uid)) {
+        applyLocalPlayer({ ...player, activeUid: uid });
+        showToast(`Demo: ${label}`);
+        return;
+      }
+      if (op === "to-party") {
+        const mon = player.box.find((m) => m.uid === uid);
+        if (!mon) return;
+        if (player.party.some((m) => m.sp === mon.sp)) {
+          showToast(`Bloqueado: já existe ${getSpecies(mon.sp).name} no time (máx. 1 por espécie).`, false);
+          return;
+        }
+        if (player.party.length >= 6) {
+          showToast("Time cheio (6/6). Mova alguém para o PC primeiro.", false);
+          return;
+        }
+        applyLocalPlayer({
+          ...player,
+          party: [...player.party, mon],
+          box: player.box.filter((m) => m.uid !== uid),
+        });
+        showToast(`Demo: ${label}`);
+        return;
+      }
+      if (op === "to-box") {
+        const mon = player.party.find((m) => m.uid === uid);
+        if (!mon) return;
+        if (player.party.length <= 1) {
+          showToast("Bloqueado: o time precisa de pelo menos 1 Pokémon.", false);
+          return;
+        }
+        const nextParty = player.party.filter((m) => m.uid !== uid);
+        applyLocalPlayer({
+          ...player,
+          party: nextParty,
+          box: [mon, ...player.box],
+          activeUid: player.activeUid === uid ? nextParty[0]?.uid ?? null : player.activeUid,
+        });
+        showToast(`Demo: ${label}`);
+        return;
+      }
     }
     showToast(`${label} (conecte a extensão ao vivo para executar no jogo).`);
   };
@@ -577,14 +871,27 @@ export function App() {
   const handleExecuteUpgrade = async (step: HyperXpStep) => {
     if (!step.mon) return;
     const targetMon = [...player.party, ...player.box].find((m) => m.uid === step.mon!.uid) ?? step.mon;
+
+    // F3: Per-stone pre-check before touching gold or Rare Candies!
+    const stoneCheck = checkRequiredStones(step.requiredStones ?? [], player.pedras);
+    if (!stoneCheck.ok) {
+      const missingLabel = stoneCheck.missing.map((k) => STONE_LABEL_PT[k] ?? k).join(", ");
+      showToast(`Falta item de evolução no inventário: ${missingLabel}.`, false);
+      return;
+    }
+
     const capLv = Math.min(100, player.trainerLevel);
     const targetLv = Math.min(capLv, step.targetLv ?? capLv);
     const useCandies = Math.max(0, targetLv - targetMon.lv);
-    const missingCandies = Math.max(0, useCandies - player.rareCandies);
-    const goldCost = missingCandies * 2500;
-    if (missingCandies > 0 && player.gold < goldCost) {
+    const fusionCandies = step.fusionCandies ?? 0;
+    const fusionGold = step.fusionGold ?? 0;
+    const totalCandiesNeeded = useCandies + fusionCandies;
+    const missingCandies = Math.max(0, totalCandiesNeeded - player.rareCandies);
+    const goldCost = missingCandies * 2500 + fusionGold;
+
+    if (goldCost > 0 && player.gold < goldCost) {
       showToast(
-        `Ouro insuficiente: faltam ${missingCandies} Rare Candies (${goldCost.toLocaleString("pt-BR")} PG), você tem ${player.gold.toLocaleString("pt-BR")} PG.`,
+        `Ouro insuficiente: precisa de ${goldCost.toLocaleString("pt-BR")} PG${missingCandies > 0 ? ` (${missingCandies} candies)` : ""}${fusionGold > 0 ? ` + ${fusionGold.toLocaleString("pt-BR")} PG fusão` : ""}, você tem ${player.gold.toLocaleString("pt-BR")} PG.`,
         false
       );
       return;
@@ -606,6 +913,7 @@ export function App() {
         useCandies: useCandies > 0 ? useCandies : undefined,
         targetLv,
         evolveChain: evolveChain.length > 0 ? evolveChain : undefined,
+        requiredStones: step.requiredStones,
         equipPartyUids: step.recommendedTeamUids,
         equipLeadUid: step.recommendedLeadUid,
         huntId: step.targetHuntId,
@@ -632,13 +940,13 @@ export function App() {
       });
     const uids = step.recommendedTeamUids?.length ? step.recommendedTeamUids : player.party.map((m) => m.uid);
     const uidSet = new Set(uids);
-    setPlayer({
+    applyLocalPlayer({
       ...player,
       party: uids.map((id) => all.find((m) => m.uid === id)).filter((m): m is PokeMon => Boolean(m)),
       box: all.filter((m) => !uidSet.has(m.uid)),
       activeUid: step.recommendedLeadUid ?? player.activeUid,
       currentHuntId: step.targetHuntId || player.currentHuntId,
-      rareCandies: Math.max(0, player.rareCandies + missingCandies - useCandies),
+      rareCandies: Math.max(0, player.rareCandies + missingCandies - totalCandiesNeeded),
       gold: Math.max(0, player.gold - goldCost),
     });
     showToast(`Demo: ${step.title} executado e equipado em ${step.targetHuntName}!`);
@@ -656,7 +964,7 @@ export function App() {
       const target =
         analyses.find((a) => a.hunt.id === payload.huntId) ??
         (HUNT_MAP.has(payload.huntId)
-          ? analyzeSingleHunt(HUNT_MAP.get(payload.huntId)!, player, goal, benchPolicy, analyses)
+          ? analyzeSingleHunt(HUNT_MAP.get(payload.huntId)!, simPlayer, goal, benchPolicy, analyses)
           : null);
       if (target) await handleEquipAndGo(target);
       return;
@@ -665,7 +973,7 @@ export function App() {
       const target =
         analyses.find((a) => a.hunt.id === payload.huntId) ??
         (HUNT_MAP.has(payload.huntId)
-          ? analyzeSingleHunt(HUNT_MAP.get(payload.huntId)!, player, goal, benchPolicy, analyses)
+          ? analyzeSingleHunt(HUNT_MAP.get(payload.huntId)!, simPlayer, goal, benchPolicy, analyses)
           : null);
       if (target) await handleEquipTeamOnly(target);
       return;
@@ -676,16 +984,29 @@ export function App() {
       return;
     }
     if (payload.kind === "apply-potions") {
-      // Matches advisor.ts which evaluates potions against analyses[0] (bestHunt)!
       await handleApplyPotions(analyses[0] ?? activeAnalysis);
       return;
     }
+    if (payload.kind === "apply-bolas") {
+      const rules =
+        payload.ballRules ?? evaluateBalls(player, analyses[0] ?? activeAnalysis).recommendedPreset.rules;
+      await handleApplyBolas(rules, "Preset seguro");
+      return;
+    }
     if (payload.kind === "evolve-mon" && typeof payload.monUid === "number" && payload.toSpeciesId) {
+      const reqStone = getRequiredEvolutionStone(payload.toSpeciesId);
+      const stoneCheck = checkRequiredStones(reqStone ? [reqStone] : [], player.pedras);
+      if (!stoneCheck.ok) {
+        const missingLabel = stoneCheck.missing.map((k) => STONE_LABEL_PT[k] ?? k).join(", ");
+        showToast(`Falta item de evolução: ${missingLabel}.`, false);
+        return;
+      }
       if (player.source === "live" && inExt) {
         const res = await sendLiveCommand({
           kind: "execute-upgrade",
           uid: payload.monUid,
           evolveChain: [payload.toSpeciesId],
+          requiredStones: reqStone ? [reqStone] : undefined,
         });
         showToast(res.message, res.ok);
         return;
@@ -695,7 +1016,11 @@ export function App() {
         list.map((m) =>
           m.uid === payload.monUid ? { ...m, sp: nextSp, gb: undefined, og: undefined, gr: undefined } : m
         );
-      setPlayer({ ...player, party: updateList(player.party), box: updateList(player.box) });
+      applyLocalPlayer({
+        ...player,
+        party: updateList(player.party),
+        box: updateList(player.box),
+      });
       showToast(`Demo: evoluído para ${getSpecies(nextSp).name}!`);
       return;
     }
@@ -713,7 +1038,7 @@ export function App() {
         list
           .filter((m) => m.uid !== payload.copyUid)
           .map((m) => (m.uid === payload.monUid ? { ...m, fu: (m.fu ?? 0) + 1 } : m));
-      setPlayer({ ...player, party: bump(player.party), box: bump(player.box) });
+      applyLocalPlayer({ ...player, party: bump(player.party), box: bump(player.box) });
       showToast("Demo: fusão aplicada!");
       return;
     }
@@ -724,23 +1049,25 @@ export function App() {
       setTab("hunts");
     } else if (payload.monUid) {
       setSelectedMonUid(payload.monUid);
+      setRosterSheetSeq((n) => n + 1);
       setTab("roster");
     }
   };
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Single-Row Sticky 56px Header (Never wraps or overlaps at 1080px!) */}
+      {/* Single-Row Sticky 56px Header (Never wraps, shows trainer Lv + XP even in 560px Dock!) */}
       <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-sm">
         <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:px-4">
-          {/* Left: Brand */}
+          {/* Left: Brand + Compact Trainer Status (visible even at 560px!) */}
           <div className="flex shrink-0 items-center gap-2">
-            <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs">
               <Sparkles className="h-4 w-4" />
             </div>
-            <div className="hidden leading-tight sm:block">
+            <div className="leading-tight">
               <div className="flex items-center gap-1.5 text-xs font-extrabold tracking-tight text-slate-950">
-                <span>PokéHunt</span>
+                <span className="hidden sm:inline">PokéHunt</span>
+                <span className="sm:hidden">Nv {player.trainerLevel}</span>
                 {trainerLevelUpBadge && (
                   <span className="rounded bg-emerald-100 px-1 py-0.5 text-[9px] font-extrabold text-emerald-700">
                     ↑ Nv {trainerLevelUpBadge.toLv}!
@@ -748,7 +1075,7 @@ export function App() {
                 )}
               </div>
               <div className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-500">
-                <span>
+                <span className="hidden sm:inline">
                   {player.trainerName} · Nv {player.trainerLevel}
                 </span>
                 {player.trainerXpPct !== undefined && (
@@ -769,14 +1096,19 @@ export function App() {
             </div>
           </div>
 
-          {/* Center: 6 Compact Tabs (fits cleanly at 560px dock mode without clipping Simulador!) */}
+          {/* Center: 6 Compact Tabs */}
           <nav className="flex items-center gap-0.5 overflow-x-auto rounded-xl bg-slate-100 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {[
               { id: "hunts" as const, label: "Caçada", icon: <Compass className="h-3.5 w-3.5" /> },
               { id: "roster" as const, label: "Pokémon", icon: <Users className="h-3.5 w-3.5" /> },
               { id: "meta" as const, label: "Meta", icon: <Trophy className="h-3.5 w-3.5" /> },
               { id: "progress" as const, label: "Progresso", icon: <Award className="h-3.5 w-3.5" /> },
-              { id: "advisor" as const, label: "Plano", icon: <Lightbulb className="h-3.5 w-3.5" />, badge: highAdviceCount },
+              {
+                id: "advisor" as const,
+                label: "Plano",
+                icon: <Lightbulb className="h-3.5 w-3.5" />,
+                badge: highAdviceCount,
+              },
               { id: "simulator" as const, label: "Simulador", icon: <FlaskConical className="h-3.5 w-3.5" /> },
             ].map((t) => (
               <button
@@ -804,7 +1136,7 @@ export function App() {
           <div className="flex shrink-0 items-center gap-1.5">
             <button
               onClick={() => setConnectOpen(true)}
-              title="Conectar ao jogo / Importar ou Exportar JSON"
+              title="Conectar ao jogo / Compartilhar / JSON"
               className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold transition ${
                 player.source === "live"
                   ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
@@ -830,14 +1162,18 @@ export function App() {
               <>
                 <button
                   onClick={() => sendLiveCommand({ kind: "toggle-dock" })}
-                  title={docked ? "Expandir painel (1080px)" : "Modo Dock lateral (560px — ver jogo ao vivo)"}
+                  title={
+                    docked
+                      ? "Expandir painel (1080px)"
+                      : "Modo Dock lateral (560px — ver jogo ao vivo · Alt+A abre/fecha)"
+                  }
                   className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 >
                   {docked ? <PanelRightOpen className="h-4 w-4" /> : <PanelRightClose className="h-4 w-4" />}
                 </button>
                 <button
                   onClick={() => sendLiveCommand({ kind: "close-drawer" })}
-                  title="Fechar Analisador (Esc)"
+                  title="Fechar Analisador (Esc ou Alt+A)"
                   className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
                 >
                   <X className="h-3.5 w-3.5" />
@@ -848,7 +1184,7 @@ export function App() {
         </div>
       </header>
 
-      {/* Auto-Update Banner (when a newer release is published on GitHub Pages) */}
+      {/* Auto-Update Banner (P6: In-place reload for Tampermonkey HTTPS UI updates!) */}
       {updateInfo?.hasUpdate && !updateDismissed && (
         <div className="border-b border-blue-200 bg-blue-50/90 px-3 py-2 text-xs text-blue-950">
           <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2">
@@ -867,17 +1203,27 @@ export function App() {
               )}
             </div>
             <div className="flex items-center gap-2">
-              {updateInfo.actionUrl && (
-                <a
-                  href={updateInfo.actionUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700"
+              {updateInfo.canInPlaceReload ? (
+                <button
+                  onClick={() => handleReloadApp(updateInfo.latestVersion)}
+                  className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
                 >
-                  {updateInfo.channel === "userscript"
-                    ? "Atualizar em 1 clique"
-                    : "Baixar atualização (.zip)"}
-                </a>
+                  <RefreshCw className="h-3 w-3" />
+                  Aplicar v{updateInfo.latestVersion} agora
+                </button>
+              ) : (
+                updateInfo.actionUrl && (
+                  <a
+                    href={updateInfo.actionUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700"
+                  >
+                    {updateInfo.channel === "userscript"
+                      ? "Atualizar em 1 clique"
+                      : "Baixar atualização (.zip)"}
+                  </a>
+                )
               )}
               <button
                 onClick={() => {
@@ -896,102 +1242,140 @@ export function App() {
 
       {/* Main Content */}
       <main className="mx-auto max-w-6xl px-3 py-5 sm:px-4">
-        {tab === "hunts" && (
-          <HuntView
-            player={player}
-            analyses={analyses}
-            activeAnalysis={activeAnalysis}
-            hyperPlan={hyperPlan}
-            recentLevelUps={recentLevelUps}
-            onSelectHunt={(id) => setSelectedHuntId(id)}
-            goal={goal}
-            onGoalChange={setGoal}
-            benchPolicy={benchPolicy}
-            onBenchPolicyChange={setBenchPolicy}
-            showAllHunts={showAllHunts}
-            onToggleShowAll={setShowAllHunts}
-            onEquipAndGo={handleEquipAndGo}
-            onEquipTeamOnly={handleEquipTeamOnly}
-            onApplyMoves={handleApplyMoves}
-            onApplyAutoSwitch={handleApplyAutoSwitch}
-            onApplyPotions={handleApplyPotions}
-            onOpenPlanTab={() => setTab("advisor")}
-          />
-        )}
+        {awaitingLive && player.source !== "live" ? (
+          <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white px-6 py-14 text-center shadow-xs">
+            <Loader2 className="h-7 w-7 animate-spin text-blue-600" />
+            <div className="text-sm font-extrabold text-slate-900">
+              Sincronizando sua conta do PokéHunt ao vivo...
+            </div>
+            <p className="max-w-sm text-xs text-slate-500">
+              Lendo Time, PC, Nível, Pedras, Poções e Pokébolas direto da aba do jogo (sem mostrar dados falsos).
+            </p>
+            <button
+              onClick={() => setAwaitingLive(false)}
+              className="mt-1 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+            >
+              Abrir modo Demo agora
+            </button>
+          </div>
+        ) : (
+          <>
+            {tab === "hunts" && (
+              <HuntView
+                player={player}
+                analyses={analyses}
+                activeAnalysis={activeAnalysis}
+                hyperPlan={hyperPlan}
+                recentLevelUps={recentLevelUps}
+                docked={docked}
+                sessionHistory={sessionHistory.points}
+                onSelectHunt={(id) => setSelectedHuntId(id)}
+                goal={goal}
+                onGoalChange={setGoal}
+                benchPolicy={benchPolicy}
+                onBenchPolicyChange={setBenchPolicy}
+                showAllHunts={showAllHunts}
+                onToggleShowAll={setShowAllHunts}
+                onEquipAndGo={handleEquipAndGo}
+                onEquipTeamOnly={handleEquipTeamOnly}
+                onApplyMoves={handleApplyMoves}
+                onApplyAutoSwitch={handleApplyAutoSwitch}
+                onApplyPotions={handleApplyPotions}
+                onApplyBolas={handleApplyBolas}
+                onSetOfflineHunt={handleSetOfflineHunt}
+                onOpenPlanTab={() => setTab("advisor")}
+              />
+            )}
 
-        {tab === "roster" && (
-          <RosterView
-            roster={roster}
-            trainerLevel={player.trainerLevel}
-            recentLevelUps={recentLevelUps}
-            selectedMonUid={selectedMonUid}
-            onSelectMon={setSelectedMonUid}
-            onOpenHunt={(huntId) => {
-              setSelectedHuntId(huntId);
-              setTab("hunts");
-            }}
-            onSimulateMon={(uid) => {
-              setSelectedMonUid(uid);
-              setTab("simulator");
-            }}
-          />
-        )}
+            {tab === "roster" && (
+              <Suspense fallback={<LazyFallback />}>
+                <RosterView
+                  roster={roster}
+                  player={player}
+                  trainerLevel={player.trainerLevel}
+                  recentLevelUps={recentLevelUps}
+                  selectedMonUid={selectedMonUid}
+                  openSheetSeq={rosterSheetSeq}
+                  onSelectMon={setSelectedMonUid}
+                  onPokeOp={handlePokeOp}
+                  onOpenHunt={(huntId) => {
+                    setSelectedHuntId(huntId);
+                    setTab("hunts");
+                  }}
+                  onSimulateMon={(uid) => {
+                    setSelectedMonUid(uid);
+                    setTab("simulator");
+                  }}
+                />
+              </Suspense>
+            )}
 
-        {tab === "meta" && (
-          <MetaRankingView
-            player={player}
-            liveMeta={liveMeta}
-            inExt={inExt}
-            onFetchPlacar={handleFetchPlacar}
-            onFetchBoards={handleFetchBoards}
-            onFetchMarketQuotes={handleFetchMarketQuotes}
-            onEquipCounterTeam={handleEquipGymTeam}
-            onSelectHunt={(huntId) => {
-              setSelectedHuntId(huntId);
-              setTab("hunts");
-            }}
-          />
-        )}
+            {tab === "meta" && (
+              <Suspense fallback={<LazyFallback />}>
+                <MetaRankingView
+                  player={player}
+                  liveMeta={liveMeta}
+                  inExt={inExt}
+                  onFetchPlacar={handleFetchPlacar}
+                  onFetchBoards={handleFetchBoards}
+                  onFetchMarketQuotes={handleFetchMarketQuotes}
+                  onEquipCounterTeam={handleEquipGymTeam}
+                  onSelectHunt={(huntId) => {
+                    setSelectedHuntId(huntId);
+                    setTab("hunts");
+                  }}
+                />
+              </Suspense>
+            )}
 
-        {tab === "progress" && (
-          <ProgressView
-            player={player}
-            onEquipGymTeam={handleEquipGymTeam}
-            onPokeOp={handlePokeOp}
-          />
-        )}
+            {tab === "progress" && (
+              <Suspense fallback={<LazyFallback />}>
+                <ProgressView
+                  player={player}
+                  onEquipGymTeam={handleEquipGymTeam}
+                  onPokeOp={handlePokeOp}
+                />
+              </Suspense>
+            )}
 
-        {tab === "advisor" && (
-          <AdvisorView
-            player={player}
-            analyses={analyses}
-            advice={advice}
-            hyperPlan={hyperPlan}
-            onAction={handleAdviceAction}
-            onExecuteUpgrade={handleExecuteUpgrade}
-            onSelectHunt={(huntId) => {
-              setSelectedHuntId(huntId);
-              setTab("hunts");
-            }}
-            onOpenPokemon={(uid) => {
-              setSelectedMonUid(uid);
-              setTab("roster");
-            }}
-            onSimulateMon={(uid, huntId) => {
-              setSelectedMonUid(uid);
-              if (huntId) setSelectedHuntId(huntId);
-              setTab("simulator");
-            }}
-          />
-        )}
+            {tab === "advisor" && (
+              <Suspense fallback={<LazyFallback />}>
+                <AdvisorView
+                  player={player}
+                  analyses={analyses}
+                  advice={advice}
+                  hyperPlan={hyperPlan}
+                  onAction={handleAdviceAction}
+                  onExecuteUpgrade={handleExecuteUpgrade}
+                  onSelectHunt={(huntId) => {
+                    setSelectedHuntId(huntId);
+                    setTab("hunts");
+                  }}
+                  onOpenPokemon={(uid) => {
+                    setSelectedMonUid(uid);
+                    setRosterSheetSeq((n) => n + 1);
+                    setTab("roster");
+                  }}
+                  onSimulateMon={(uid, huntId) => {
+                    setSelectedMonUid(uid);
+                    if (huntId) setSelectedHuntId(huntId);
+                    setTab("simulator");
+                  }}
+                />
+              </Suspense>
+            )}
 
-        {tab === "simulator" && (
-          <SimulatorView
-            player={player}
-            benchPolicy={benchPolicy}
-            initialMonUid={selectedMonUid}
-            initialHuntId={selectedHuntId ?? analyses[0]?.hunt.id ?? null}
-          />
+            {tab === "simulator" && (
+              <Suspense fallback={<LazyFallback />}>
+                <SimulatorView
+                  player={player}
+                  benchPolicy={benchPolicy}
+                  initialMonUid={selectedMonUid}
+                  initialHuntId={selectedHuntId ?? analyses[0]?.hunt.id ?? null}
+                />
+              </Suspense>
+            )}
+          </>
         )}
       </main>
 
@@ -1011,33 +1395,42 @@ export function App() {
         </div>
       )}
 
-      <ConnectModal
-        open={connectOpen}
-        onClose={() => setConnectOpen(false)}
-        player={player}
-        inExt={inExt}
-        updateInfo={updateInfo}
-        onCheckUpdates={handleManualUpdateCheck}
-        onImportState={(st) => {
-          setPlayer(st);
-          setSelectedHuntId(null);
-          setSelectedMonUid(null);
-          showToast("Snapshot importado com sucesso!");
-        }}
-        onResetDemo={() => {
-          setPlayer(DEMO_PLAYER_STATE);
-          setSelectedHuntId(null);
-          setSelectedMonUid(null);
-          showToast("Conta Demo restaurada.");
-        }}
-        onResumeLive={() => {
-          setPlayer((prev) => ({ ...prev, source: "demo" }));
-          setSelectedHuntId(null);
-          setSelectedMonUid(null);
-          sendLiveCommand({ kind: "request-snapshot" });
-          showToast("Reconectando à conta ao vivo...");
-        }}
-      />
+      {connectOpen && (
+        <Suspense fallback={null}>
+          <ConnectModal
+            open={connectOpen}
+            onClose={() => setConnectOpen(false)}
+            player={player}
+            inExt={inExt}
+            updateInfo={updateInfo}
+            onCheckUpdates={handleManualUpdateCheck}
+            onReloadApp={handleReloadApp}
+            onImportState={(st) => {
+              applyLocalPlayer(st);
+              setSelectedHuntId(null);
+              setSelectedMonUid(null);
+              showToast("Snapshot importado com sucesso!");
+            }}
+            onResetDemo={() => {
+              applyLocalPlayer(DEMO_PLAYER_STATE);
+              setSelectedHuntId(null);
+              setSelectedMonUid(null);
+              showToast("Conta Demo restaurada.");
+            }}
+            onResumeLive={() => {
+              const next: PlayerState = { ...player, source: "demo" };
+              playerRef.current = next;
+              lastFpRef.current = "";
+              setPlayer(next);
+              setAwaitingLive(true);
+              setSelectedHuntId(null);
+              setSelectedMonUid(null);
+              sendLiveCommand({ kind: "request-snapshot" });
+              showToast("Reconectando à conta ao vivo...");
+            }}
+          />
+        </Suspense>
+      )}
     </div>
   );
 }

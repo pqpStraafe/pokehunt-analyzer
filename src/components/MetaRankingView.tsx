@@ -207,6 +207,7 @@ export const MetaRankingView: React.FC<Props> = ({
   const currentPlacar = liveMeta.placar[placarCat] ?? null;
 
   const handleRefreshLeaderboard = async () => {
+    if (loadingLb) return;
     setLoadingLb(true);
     try {
       const cats: PlacarCategory[] = Array.from(
@@ -220,6 +221,7 @@ export const MetaRankingView: React.FC<Props> = ({
   };
 
   const handleSwitchPlacarCat = async (cat: PlacarCategory) => {
+    if (loadingLb) return;
     setPlacarCat(cat);
     if (inExt && player.source === "live" && !liveMeta.placar[cat]) {
       setLoadingLb(true);
@@ -417,8 +419,9 @@ export const MetaRankingView: React.FC<Props> = ({
               {PLACAR_CATS.map((c) => (
                 <button
                   key={c.id}
+                  disabled={loadingLb}
                   onClick={() => handleSwitchPlacarCat(c.id)}
-                  className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                  className={`rounded-lg px-2.5 py-1 text-xs font-bold transition disabled:opacity-50 ${
                     placarCat === c.id
                       ? "bg-slate-900 text-white"
                       : "bg-slate-100 text-slate-600 hover:bg-slate-200"

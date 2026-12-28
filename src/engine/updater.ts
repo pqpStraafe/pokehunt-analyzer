@@ -1,7 +1,7 @@
 import { isRunningInExtension } from "./liveBridge";
 
 export const APP_VERSION: string =
-  typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "3.1.0";
+  typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "3.2.0";
 
 export const REPO_SLUG: string =
   typeof __REPO_SLUG__ !== "undefined" ? __REPO_SLUG__ : "";
@@ -21,6 +21,7 @@ export interface RemoteVersionManifest {
 export interface UpdateCheckResult {
   hasUpdate: boolean;
   needsBridgeUpdate: boolean;
+  canInPlaceReload: boolean;
   currentVersion: string;
   bridgeVersion: string | null;
   latestVersion: string;
@@ -116,9 +117,17 @@ function buildResult(manifest: RemoteVersionManifest, baseUrl: string): UpdateCh
   const extensionZipUrl =
     manifest.extensionZipUrl || (baseUrl ? `${baseUrl}/pokehunt-analyzer-extension.zip` : "");
 
+  const canInPlaceReload =
+    channel === "userscript" &&
+    appOutdated &&
+    !bridgeOutdated &&
+    typeof window !== "undefined" &&
+    window.location.protocol === "https:";
+
   return {
     hasUpdate: appOutdated || bridgeOutdated,
     needsBridgeUpdate: bridgeOutdated,
+    canInPlaceReload,
     currentVersion: APP_VERSION,
     bridgeVersion,
     latestVersion,

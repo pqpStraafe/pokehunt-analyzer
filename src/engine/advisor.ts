@@ -1,10 +1,13 @@
+import { evaluateBalls } from "./ballAdvisor";
 import {
   HUNT_MAP,
   PASSIVE_SHORT_PT,
   SPECIES_MAP,
+  STONE_LABEL_PT,
   calcAttackIntervalMs,
   calcDefMitigation,
   calcExactSingleDps,
+  calcFusionCost,
   calcHuntAtkStat,
   calcHuntHp,
   calcPokehuntForce,
@@ -13,7 +16,9 @@ import {
   effectiveIvPercent,
   formatMonLabel,
   getLiveEvolutions,
+  getRequiredEvolutionStone,
   getSpecies,
+  isProtectedFusionFodder,
   ivPercent,
   maxFusionOf,
   tierOf,
@@ -41,6 +46,8 @@ export function evaluateRoster(
 ): PokemonEvaluation[] {
   const allPokemon = [...player.party, ...player.box];
   const partyUids = new Set(player.party.map((m) => m.uid));
+  const listedSet = new Set(player.listedUids ?? []);
+  const trainerLv = player.trainerLevel;
 
   // O(N) pre-grouped fusion bucket map (replaces O(N^2) scan!) — protects Shiny & Favorite copies from being suggested as fodder!
   const fusionBuckets = new Map<string, PokeMon[]>();
@@ -69,16 +76,16 @@ export function evaluateRoster(
       const species = getSpecies(mon.sp);
       const tier = tierOf(mon);
       const mult = combinedMultiplier(mon);
-      const hp = calcHuntHp(mon);
-      const atk = calcHuntAtkStat(mon);
+      const hp = calcHuntHp(mon, trainerLv);
+      const atk = calcHuntAtkStat(mon, undefined, trainerLv);
       const intervalMs = calcAttackIntervalMs(mon);
-      const mitigation = calcDefMitigation(mon);
+      const mitigation = calcDefMitigation(mon, trainerLv);
       const ehp = Math.round(hp / (1 - mitigation));
 
       // Compute single-target DPS ONCE and pass into calcPokehuntForce (eliminates duplicate loop!)
-      const rawDps = calcExactSingleDps(mon);
+      const rawDps = calcExactSingleDps(mon, [], trainerLv);
       const baseDps = Math.round(rawDps);
-      const powerScore = calcPokehuntForce(mon, [], rawDps);
+      const powerScore = calcPokehuntForce(mon, [], rawDps, trainerLv);
 
       const effIv = effectiveIvPercent(mon);
 
@@ -102,36 +109,38 @@ export function evaluateRoster(
         if (species.types.includes("ghost") || species.types.includes("flying")) benchScore += 28;
       }
 
-      // Live Kanto Evolution check (dex <= 151 only!)
+      // Live Kanto Evolution check (dex <= 151 + exact per-stone `pokeState.pedras[stoneKey]`!)
       let canEvolveTo: PokemonEvaluation["canEvolveTo"] = null;
       const liveEvos = getLiveEvolutions(mon.sp);
       if (liveEvos.length > 0) {
         const evo = liveEvos[0];
         const targetSp = SPECIES_MAP.get(evo.to);
         if (targetSp) {
+          const stoneKey = getRequiredEvolutionStone(evo.to);
+          const missingStone =
+            stoneKey !== null &&
+            player.pedras !== undefined &&
+            (player.pedras[stoneKey] ?? 0) < 1;
+          const levelOk = evo.level ? mon.lv >= evo.level : true;
           canEvolveTo = {
             species: targetSp,
-            ready: evo.level ? mon.lv >= evo.level : false,
+            ready: levelOk && !missingStone,
             reqLevel: evo.level,
-            needsToken: evo.original === "trade",
+            needsToken: stoneKey === "token" || evo.original === "trade",
+            needsStone: (stoneKey !== null && stoneKey !== "token") || evo.original === "item",
+            stoneKey,
+            missingStone,
           };
         }
       }
 
-      // O(1) Fusion duplicates lookup (exact PokéHunt O5(): protects Shiny, Favorite, Skin `ms`, and Refined `rf > 0`!)
+      // O(1) Fusion duplicates lookup (exact PokéHunt O5() protection!)
       const fu = mon.fu ?? 0;
       const maxFu = maxFusionOf(mon);
       const bucket = fusionBuckets.get(`${mon.sp}:${tier}:${fu}`) ?? [];
       const fusionDuplicates =
         fu < maxFu
-          ? bucket.filter(
-              (other) =>
-                other.uid !== mon.uid &&
-                !other.sh &&
-                !other.fv &&
-                !other.ms &&
-                !(other.rf && other.rf > 0)
-            )
+          ? bucket.filter((other) => other.uid !== mon.uid && !isProtectedFusionFodder(other, listedSet))
           : [];
 
       const roles: string[] = [];
@@ -245,16 +254,35 @@ export function generateActionableAdvice(
     });
   }
 
-  // 3. Live Negative Profit Warning (Lucro/h < 0!)
+  // 3. Live Ball Audit & Negative Profit Fix (1-click `{ op: "bolas", bolas }`!)
+  const ballAudit = evaluateBalls(player, bestHunt);
   const econ = evaluateEconomy(player, bestHunt);
-  if (econ.isLosingMoneyNow && player.liveSession) {
+  if (ballAudit.hasLiveData && ballAudit.issues.length > 0) {
+    const topBallIssue = ballAudit.issues[0];
+    advice.push({
+      id: "fix-balls",
+      category: "economia",
+      priority: topBallIssue.severity === "alta" ? "alta" : "média",
+      title: `Corrigir Pokébolas: ${topBallIssue.title}`,
+      description: `${topBallIssue.detail} Preset recomendado: ${ballAudit.recommendedPreset.description}`,
+      impactBadge: ballAudit.issues.length > 1 ? `${ballAudit.issues.length} ajustes` : "1-clique",
+      actionPayload: {
+        kind: "apply-bolas",
+        ballRules: ballAudit.recommendedPreset.rules,
+      },
+    });
+  } else if (econ.isLosingMoneyNow && player.liveSession) {
     advice.push({
       id: "negative-profit-fix",
       category: "economia",
       priority: "alta",
-      title: `Você está perdendo ${Math.abs(Math.round(player.liveSession.profitPerHour / 1000 * 10) / 10)} mil PG/h nas Pokébolas/Poções!`,
-      description: `Great Ball (45 PG) dá prejuízo em Tier D/C e Ultra Ball (200 PG) sempre dá prejuízo no Oak. Deixe Ultra só p/ Tier ≥ A/Shiny, Great só p/ Tier ≥ B e Free Ball (0 PG) ligada na direita!`,
+      title: `Você está perdendo ${Math.abs(Math.round((player.liveSession.profitPerHour / 1000) * 10) / 10)} mil PG/h nas Pokébolas/Poções!`,
+      description: `Great Ball (45 PG) dá prejuízo em Tier D/C e Ultra Ball (200 PG) dá prejuízo abaixo de A/Shiny. Aplique o preset Lucro Máximo (Ultra A+/Shiny → Great B+/Nova → Free 0 PG).`,
       impactBadge: `Lucro +${Math.round(econ.estOptimalProfitPerHour / 1000)}k/h`,
+      actionPayload: {
+        kind: "apply-bolas",
+        ballRules: ballAudit.recommendedPreset.rules,
+      },
     });
   }
 
@@ -327,26 +355,48 @@ export function generateActionableAdvice(
     });
   }
 
-  // 7. Ready Kanto Evolutions
-  const readyEvos = roster.filter((r) => r.canEvolveTo?.ready).slice(0, 2);
+  // 7. Ready Kanto Evolutions (skip weaker/equal duplicates of a species the player ALREADY owns!)
+  const bestOwnedTierBySp = new Map<string, number>();
+  const tierVal = (t: string) => (t === "S" ? 4 : t === "A" ? 3 : t === "B" ? 2 : t === "C" ? 1 : 0);
+  for (const r of roster) {
+    const score = tierVal(r.tier) * 10 + (r.mon.sh ? 5 : 0) + (r.mon.fu ?? 0);
+    if (score > (bestOwnedTierBySp.get(r.mon.sp) ?? -1)) {
+      bestOwnedTierBySp.set(r.mon.sp, score);
+    }
+  }
+  const seenEvoTargetSp = new Set<string>();
+  const readyEvos = roster
+    .filter((r) => {
+      if (!r.canEvolveTo?.ready) return false;
+      const targetSp = r.canEvolveTo.species.id;
+      if (seenEvoTargetSp.has(targetSp)) return false;
+      const ownScore = tierVal(r.tier) * 10 + (r.mon.sh ? 5 : 0) + (r.mon.fu ?? 0);
+      const existingBest = bestOwnedTierBySp.get(targetSp);
+      // Skip if player already owns an equal or stronger evolved copy of this species
+      if (existingBest !== undefined && ownScore <= existingBest) return false;
+      seenEvoTargetSp.add(targetSp);
+      return true;
+    })
+    .slice(0, 2);
   for (const r of readyEvos) {
     const target = r.canEvolveTo!.species;
     const oldBst = r.species.hp + r.species.atk + r.species.def + r.species.spa + r.species.spd + r.species.spe;
     const newBst = target.hp + target.atk + target.def + target.spa + target.spd + target.spe;
     const gainPct = Math.round(((newBst - oldBst) / oldBst) * 100);
+    const stoneNote = r.canEvolveTo?.stoneKey ? ` (usa ${STONE_LABEL_PT[r.canEvolveTo.stoneKey]})` : "";
     advice.push({
       id: `evo-${r.mon.uid}`,
       category: "evolucao",
       priority: r.tier === "S" || r.tier === "A" ? "alta" : "média",
       title: `Evoluir ${formatMonLabel(r.mon)} (${r.tier}) → ${target.name}`,
-      description: `Já atingiu o nível ${r.mon.lv}${r.canEvolveTo?.needsToken ? " (requer Magic Token)" : ""}. Evoluir aumenta a soma de atributos base em +${gainPct}% e fortalece a passiva de banco.`,
+      description: `Já atingiu o nível ${r.mon.lv}${stoneNote}. Evoluir aumenta a soma de atributos base em +${gainPct}% e fortalece a passiva de banco.`,
       impactBadge: `+${gainPct}% stats`,
       targetMonUid: r.mon.uid,
       actionPayload: { kind: "evolve-mon", monUid: r.mon.uid, toSpeciesId: target.id },
     });
   }
 
-  // 8. Safe Ready Fusions (excluding Shiny & Favorite fodder!)
+  // 8. Safe Ready Fusions (exact O5() protection + real cost/chance disclosure!)
   const seenFusionKeys = new Set<string>();
   for (const r of roster) {
     if (r.fusionDuplicates.length === 0) continue;
@@ -354,13 +404,14 @@ export function generateActionableAdvice(
     if (seenFusionKeys.has(key)) continue;
     seenFusionKeys.add(key);
     const nextFu = (r.mon.fu ?? 0) + 1;
+    const fCost = calcFusionCost(nextFu);
     const lowestCopy = [...r.fusionDuplicates].sort((a, b) => a.lv - b.lv)[0];
     advice.push({
       id: `fuse-${r.mon.uid}`,
       category: "fusao",
       priority: r.tier === "S" || r.tier === "A" ? "alta" : "média",
       title: `Fundir ${r.species.name} (${r.tier}) para Fusão ${nextFu}`,
-      description: `Você tem ${r.fusionDuplicates.length} cópia(s) segura(s) (sem Shiny/Favoritos) de ${r.species.name} Tier ${r.tier}. Fundir dá +5% permanente de HP, Ataque e Defesa (se falhar, não perde os Pokémon!).`,
+      description: `Você tem ${r.fusionDuplicates.length} cópia(s) segura(s) de ${r.species.name} Tier ${r.tier}. Custo: ${fCost.candies} candies + ${fCost.gold.toLocaleString("pt-BR")} PG (${fCost.chancePct}% de chance; se falhar, mantém ambos os Pokémon).`,
       impactBadge: `+5% stats`,
       targetMonUid: r.mon.uid,
       actionPayload: { kind: "fuse-mon", monUid: r.mon.uid, copyUid: lowestCopy?.uid },

@@ -1,16 +1,20 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import {
+  ArrowDownToLine,
+  ArrowUpFromLine,
   ArrowUpRight,
   Crown,
   Flame,
   GitMerge,
   Search,
   Sparkles,
+  Star,
   Swords,
   X,
 } from "lucide-react";
 import {
   PASSIVE_SHORT_PT,
+  STONE_LABEL_PT,
   TYPE_PT,
   effectiveLevelOf,
   formatMonLabel,
@@ -18,7 +22,12 @@ import {
   getSpriteUrl,
   xpProgressOf,
 } from "../engine/pokehuntMath";
-import type { LiveLevelUpInfo, PokemonEvaluation, PokemonTier } from "../engine/types";
+import type {
+  LiveLevelUpInfo,
+  PlayerState,
+  PokemonEvaluation,
+  PokemonTier,
+} from "../engine/types";
 import {
   TIER_COLORS,
   formatDec,
@@ -29,10 +38,14 @@ import {
 
 interface Props {
   roster: PokemonEvaluation[];
+  player: PlayerState;
   trainerLevel: number;
   recentLevelUps?: Record<number, LiveLevelUpInfo>;
   selectedMonUid: number | null;
+  /** F8C: Incrementing sequence number triggers narrow detail modal ONLY on explicit cross-tab jump */
+  openSheetSeq?: number;
   onSelectMon: (uid: number | null) => void;
+  onPokeOp: (action: Record<string, unknown>, label: string) => Promise<void> | void;
   onOpenHunt: (huntId: string) => void;
   onSimulateMon: (uid: number) => void;
 }
@@ -50,10 +63,13 @@ const VERDICT_BADGE: Record<PokemonEvaluation["ivVerdict"], { label: string; cls
 
 export const RosterView: React.FC<Props> = ({
   roster,
+  player,
   trainerLevel,
   recentLevelUps = {},
   selectedMonUid,
+  openSheetSeq = 0,
   onSelectMon,
+  onPokeOp,
   onOpenHunt,
   onSimulateMon,
 }) => {
@@ -64,8 +80,13 @@ export const RosterView: React.FC<Props> = ({
   >("all");
   const [sortBy, setSortBy] = useState<SortKey>("power");
   const [listLimit, setListLimit] = useState(80);
-  const [mobileSheetOpen, setMobileSheetOpen] = useState(
-    () => selectedMonUid !== null && typeof window !== "undefined" && window.innerWidth < 1024
+  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [pendingOp, setPendingOp] = useState<string | null>(null);
+  const lastSeqRef = useRef<number>(openSheetSeq);
+
+  const partySpeciesSet = useMemo(
+    () => new Set(player.party.map((m) => m.sp)),
+    [player.party]
   );
 
   // Reset pagination on filter/sort change
@@ -73,12 +94,16 @@ export const RosterView: React.FC<Props> = ({
     setListLimit(80);
   }, [search, tierFilter, quickFilter, sortBy]);
 
-  // Open mobile detail sheet automatically if jumping from AdvisorView in narrow 560px dock mode
+  // F8C: ONLY auto-open narrow detail sheet when `openSheetSeq` explicitly increments (from AdvisorView jump),
+  // NEVER just because `selectedMonUid` was already populated from a previous tab visit!
   useEffect(() => {
-    if (selectedMonUid !== null && typeof window !== "undefined" && window.innerWidth < 1024) {
-      setMobileSheetOpen(true);
+    if (openSheetSeq > lastSeqRef.current) {
+      lastSeqRef.current = openSheetSeq;
+      if (typeof window !== "undefined" && window.innerWidth < 1024) {
+        setMobileSheetOpen(true);
+      }
     }
-  }, [selectedMonUid]);
+  }, [openSheetSeq]);
 
   // Close mobile sheet on Esc (capture phase so App.tsx doesn't close entire drawer!) and auto-close on wide resize
   useEffect(() => {
@@ -99,6 +124,16 @@ export const RosterView: React.FC<Props> = ({
       window.removeEventListener("keydown", onKey, true);
     };
   }, [mobileSheetOpen]);
+
+  const runReversibleOp = async (key: string, action: Record<string, unknown>, label: string) => {
+    if (pendingOp !== null) return;
+    setPendingOp(key);
+    try {
+      await onPokeOp(action, label);
+    } finally {
+      setPendingOp(null);
+    }
+  };
 
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
@@ -150,6 +185,12 @@ export const RosterView: React.FC<Props> = ({
     const effLv = effectiveLevelOf(monEval.mon, trainerLevel);
     const monUp = recentLevelUps[monEval.mon.uid];
     const atCap = monEval.mon.lv >= Math.min(100, trainerLevel);
+
+    // P5 reversible guards (F1 unique-species party rule + min 1 party member)
+    const speciesAlreadyInParty = !monEval.inParty && partySpeciesSet.has(monEval.mon.sp);
+    const partyFull = !monEval.inParty && player.party.length >= 6;
+    const isLastInParty = monEval.inParty && player.party.length <= 1;
+
     return (
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">
         <div className="flex items-start justify-between gap-3">
@@ -169,7 +210,9 @@ export const RosterView: React.FC<Props> = ({
                 <h3 className="text-xl font-extrabold text-slate-950">
                   {formatMonLabel(monEval.mon)}
                 </h3>
-                <span className={`rounded px-2 py-0.5 text-xs font-extrabold ${TIER_COLORS[monEval.tier]}`}>
+                <span
+                  className={`rounded px-2 py-0.5 text-xs font-extrabold ${TIER_COLORS[monEval.tier]}`}
+                >
                   Tier {monEval.tier}
                 </span>
               </div>
@@ -187,7 +230,9 @@ export const RosterView: React.FC<Props> = ({
                   );
                 })}
                 <span className="rounded-full bg-slate-100 px-2 py-0.5 text-[11px] font-semibold text-slate-600">
-                  {effLv < monEval.mon.lv ? `Nv ${effLv} (real ${monEval.mon.lv})` : `Nv ${monEval.mon.lv}`}
+                  {effLv < monEval.mon.lv
+                    ? `Nv ${effLv} (real ${monEval.mon.lv})`
+                    : `Nv ${monEval.mon.lv}`}
                 </span>
                 {monUp && (
                   <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-extrabold text-emerald-700">
@@ -218,6 +263,95 @@ export const RosterView: React.FC<Props> = ({
               </button>
             )}
           </div>
+        </div>
+
+        {/* P5: Quick Reversible Actions ONLY (NO candy/evolve/fuse/refine/oak here!) */}
+        <div className="mt-3.5 flex flex-wrap items-center gap-1.5 rounded-xl border border-slate-200/80 bg-slate-50/70 p-2">
+          <button
+            disabled={pendingOp !== null}
+            onClick={() =>
+              runReversibleOp(
+                `fav:${monEval.mon.uid}`,
+                { op: "fav", uid: monEval.mon.uid, on: !monEval.mon.fv },
+                monEval.mon.fv
+                  ? `${formatMonLabel(monEval.mon)} removido dos favoritos`
+                  : `${formatMonLabel(monEval.mon)} marcado como favorito ★`
+              )
+            }
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-[11px] font-bold transition disabled:opacity-50 ${
+              monEval.mon.fv
+                ? "border-amber-300 bg-amber-100 text-amber-900 hover:bg-amber-200/70"
+                : "border-slate-300 bg-white text-slate-700 hover:bg-slate-100"
+            }`}
+          >
+            <Star className={`h-3 w-3 ${monEval.mon.fv ? "fill-amber-500 text-amber-600" : ""}`} />
+            {monEval.mon.fv ? "Favorito" : "Favoritar"}
+          </button>
+
+          {monEval.inParty && !monEval.isActive && (
+            <button
+              disabled={pendingOp !== null}
+              onClick={() =>
+                runReversibleOp(
+                  `active:${monEval.mon.uid}`,
+                  { op: "set-active", uid: monEval.mon.uid },
+                  `${formatMonLabel(monEval.mon)} colocado em campo!`
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white transition hover:bg-blue-700 disabled:opacity-50"
+            >
+              <Flame className="h-3 w-3" />
+              Colocar em campo
+            </button>
+          )}
+
+          {!monEval.inParty ? (
+            <button
+              disabled={pendingOp !== null || speciesAlreadyInParty || partyFull}
+              title={
+                speciesAlreadyInParty
+                  ? `Bloqueado: já existe ${monEval.species.name} no time (máx. 1 por espécie no PokéHunt).`
+                  : partyFull
+                    ? "Time cheio (6/6). Mova alguém para o PC primeiro."
+                    : "Mover este Pokémon do PC para o Time"
+              }
+              onClick={() =>
+                runReversibleOp(
+                  `to-party:${monEval.mon.uid}`,
+                  { op: "to-party", uid: monEval.mon.uid, pin: true },
+                  `${formatMonLabel(monEval.mon)} movido para o Time!`
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-300 bg-emerald-50 px-2.5 py-1 text-[11px] font-bold text-emerald-800 transition hover:bg-emerald-100 disabled:cursor-not-allowed disabled:border-slate-200 disabled:bg-slate-100 disabled:text-slate-400"
+            >
+              <ArrowUpFromLine className="h-3 w-3" />
+              {speciesAlreadyInParty
+                ? "Espécie já no time"
+                : partyFull
+                  ? "Time cheio (6/6)"
+                  : "Mover p/ Time"}
+            </button>
+          ) : (
+            <button
+              disabled={pendingOp !== null || isLastInParty}
+              title={
+                isLastInParty
+                  ? "O time precisa de pelo menos 1 Pokémon."
+                  : "Mover este Pokémon do Time para o PC"
+              }
+              onClick={() =>
+                runReversibleOp(
+                  `to-box:${monEval.mon.uid}`,
+                  { op: "to-box", uid: monEval.mon.uid },
+                  `${formatMonLabel(monEval.mon)} movido para o PC!`
+                )
+              }
+              className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 transition hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-45"
+            >
+              <ArrowDownToLine className="h-3 w-3" />
+              Mover p/ PC
+            </button>
+          )}
         </div>
 
         {/* Roles */}
@@ -268,7 +402,8 @@ export const RosterView: React.FC<Props> = ({
           <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
             <div className="flex items-center justify-between text-xs">
               <span className="font-bold text-slate-700">
-                IVs Individuais ({formatDec(monEval.ivPct)}% total · {formatDec(monEval.effectiveIvPct)}% efetivo)
+                IVs Individuais ({formatDec(monEval.ivPct)}% total ·{" "}
+                {formatDec(monEval.effectiveIvPct)}% efetivo)
               </span>
               <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${verdict.cls}`}>
                 {verdict.label}
@@ -291,7 +426,11 @@ export const RosterView: React.FC<Props> = ({
                     <div className="mx-auto mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
                       <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
                     </div>
-                    <div className={`mt-0.5 text-[11px] font-extrabold ${val === 31 ? "text-amber-600" : "text-slate-800"}`}>
+                    <div
+                      className={`mt-0.5 text-[11px] font-extrabold ${
+                        val === 31 ? "text-amber-600" : "text-slate-800"
+                      }`}
+                    >
                       {val}
                     </div>
                   </div>
@@ -364,14 +503,18 @@ export const RosterView: React.FC<Props> = ({
               <span className="flex items-center gap-1.5 font-semibold">
                 <Sparkles className="h-3.5 w-3.5" />
                 Evolução → {monEval.canEvolveTo.species.name}
-                {monEval.canEvolveTo.needsToken ? " (Magic Token)" : ""}
+                {monEval.canEvolveTo.stoneKey
+                  ? ` (${STONE_LABEL_PT[monEval.canEvolveTo.stoneKey] ?? monEval.canEvolveTo.stoneKey})`
+                  : ""}
               </span>
               <span className="font-bold">
                 {monEval.canEvolveTo.ready
                   ? "Pronta!"
-                  : monEval.canEvolveTo.reqLevel
-                    ? `Nv ${monEval.canEvolveTo.reqLevel}`
-                    : "Especial"}
+                  : monEval.canEvolveTo.missingStone && monEval.canEvolveTo.stoneKey
+                    ? `Falta ${STONE_LABEL_PT[monEval.canEvolveTo.stoneKey] ?? monEval.canEvolveTo.stoneKey}`
+                    : monEval.canEvolveTo.reqLevel
+                      ? `Nv ${monEval.canEvolveTo.reqLevel}`
+                      : "Especial"}
               </span>
             </div>
           )}
@@ -460,7 +603,7 @@ export const RosterView: React.FC<Props> = ({
         <div className="rounded-xl border border-slate-200 bg-white p-3.5">
           <div className="text-xs font-semibold text-slate-500">Evoluções Prontas</div>
           <div className="mt-0.5 text-xl font-extrabold text-emerald-600">{evoCount}</div>
-          <div className="text-xs text-slate-500">no nível de Kanto</div>
+          <div className="text-xs text-slate-500">no nível e com pedra</div>
         </div>
       </div>
 
@@ -575,7 +718,9 @@ export const RosterView: React.FC<Props> = ({
                           <span className="truncate text-sm font-bold text-slate-900">
                             {formatMonLabel(item.mon)}
                           </span>
-                          <span className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${TIER_COLORS[item.tier]}`}>
+                          <span
+                            className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${TIER_COLORS[item.tier]}`}
+                          >
                             {item.tier}
                           </span>
                           {(item.mon.fu ?? 0) > 0 && (
@@ -583,9 +728,14 @@ export const RosterView: React.FC<Props> = ({
                               +{item.mon.fu}
                             </span>
                           )}
+                          {item.mon.fv && (
+                            <span className="rounded bg-amber-100 px-1 py-0.5 text-[10px] font-bold text-amber-800">
+                              ★Fav
+                            </span>
+                          )}
                           {item.mon.sh && (
                             <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-800">
-                              ★
+                              ✦
                             </span>
                           )}
                           {item.inParty && (
@@ -602,7 +752,9 @@ export const RosterView: React.FC<Props> = ({
 
                         <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-500">
                           <span className={rowUp ? "font-bold text-emerald-700" : ""}>
-                            {effLv < item.mon.lv ? `Nv ${effLv} (real ${item.mon.lv})` : `Nv ${item.mon.lv}`}
+                            {effLv < item.mon.lv
+                              ? `Nv ${effLv} (real ${item.mon.lv})`
+                              : `Nv ${item.mon.lv}`}
                           </span>
                           {rowXp && !rowAtCap && (
                             <span className="inline-flex items-center gap-1 text-[10px] font-semibold text-blue-600">
@@ -621,7 +773,8 @@ export const RosterView: React.FC<Props> = ({
                             <>
                               <span>·</span>
                               <span className="font-medium text-slate-700">
-                                {PASSIVE_SHORT_PT[item.species.passive.k] ?? item.species.passive.k} +{item.species.passive.v}%
+                                {PASSIVE_SHORT_PT[item.species.passive.k] ?? item.species.passive.k}{" "}
+                                +{item.species.passive.v}%
                               </span>
                             </>
                           )}
@@ -633,7 +786,9 @@ export const RosterView: React.FC<Props> = ({
                       <div className="text-sm font-extrabold text-slate-900">
                         ⚔ {formatInt(item.powerScore)}
                       </div>
-                      <div className="text-[11px] text-slate-500">{formatInt(item.baseDps)} DPS</div>
+                      <div className="text-[11px] text-slate-500">
+                        {formatInt(item.baseDps)} DPS
+                      </div>
                     </div>
                   </button>
                 );

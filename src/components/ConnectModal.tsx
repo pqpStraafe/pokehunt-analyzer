@@ -1,5 +1,17 @@
 import React, { useEffect, useRef, useState } from "react";
-import { Check, Chrome, Copy, Download, Radio, RefreshCw, Share2, Upload, X } from "lucide-react";
+import {
+  Check,
+  Chrome,
+  Copy,
+  Download,
+  MessageCircle,
+  Radio,
+  RefreshCw,
+  Share2,
+  Upload,
+  X,
+  Zap,
+} from "lucide-react";
 import { parseImportedState } from "../engine/liveBridge";
 import {
   APP_VERSION,
@@ -16,6 +28,7 @@ interface Props {
   inExt: boolean;
   updateInfo?: UpdateCheckResult | null;
   onCheckUpdates?: () => Promise<UpdateCheckResult | null>;
+  onReloadApp?: (version: string) => Promise<void> | void;
   onImportState: (state: PlayerState) => void;
   onResetDemo: () => void;
   onResumeLive: () => void;
@@ -28,6 +41,7 @@ export const ConnectModal: React.FC<Props> = ({
   inExt,
   updateInfo,
   onCheckUpdates,
+  onReloadApp,
   onImportState,
   onResetDemo,
   onResumeLive,
@@ -36,12 +50,16 @@ export const ConnectModal: React.FC<Props> = ({
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
   const [copiedShare, setCopiedShare] = useState(false);
+  const [copiedInvite, setCopiedInvite] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const copyTimerRef = useRef<number | null>(null);
   const shareTimerRef = useRef<number | null>(null);
+  const inviteTimerRef = useRef<number | null>(null);
 
   const shareBaseUrl = resolveUpdateBaseUrl();
   const shareUrl = shareBaseUrl ? `${shareBaseUrl}/` : "";
+  const userscriptUrl = shareBaseUrl ? `${shareBaseUrl}/pokehunt-analyzer.user.js` : "";
+  const extZipUrl = shareBaseUrl ? `${shareBaseUrl}/pokehunt-analyzer-extension.zip` : "";
   const channel = getInstallChannel();
 
   useEffect(() => {
@@ -50,10 +68,12 @@ export const ConnectModal: React.FC<Props> = ({
       setError(null);
       setCopied(false);
       setCopiedShare(false);
+      setCopiedInvite(false);
     }
     return () => {
       if (copyTimerRef.current !== null) window.clearTimeout(copyTimerRef.current);
       if (shareTimerRef.current !== null) window.clearTimeout(shareTimerRef.current);
+      if (inviteTimerRef.current !== null) window.clearTimeout(inviteTimerRef.current);
     };
   }, [open]);
 
@@ -115,6 +135,23 @@ export const ConnectModal: React.FC<Props> = ({
     }
   };
 
+  const handleCopyInviteMessage = async () => {
+    if (!shareUrl) return;
+    const invite = [
+      `🔥 PokéHunt Analyzer v${APP_VERSION} (grátis + atualização automática!)`,
+      `Calcula sua melhor caçada em tempo real, monta time por fraqueza 2×, ajusta poções e pokébolas (com proteção de Master Ball) e faz upgrade em 1 clique.`,
+      ``,
+      `👉 Instale em 30s (Tampermonkey ou Extensão): ${shareUrl}`,
+      `💡 Dica: no Chrome/Edge ative "Permitir scripts de usuário" nas configurações do Tampermonkey e use Alt+A no jogo!`,
+    ].join("\n");
+    const ok = await copyTextSafe(invite);
+    if (ok) {
+      setCopiedInvite(true);
+      if (inviteTimerRef.current !== null) window.clearTimeout(inviteTimerRef.current);
+      inviteTimerRef.current = window.setTimeout(() => setCopiedInvite(false), 2500);
+    }
+  };
+
   return (
     <div
       onClick={onClose}
@@ -127,11 +164,11 @@ export const ConnectModal: React.FC<Props> = ({
         <div className="flex items-start justify-between gap-3">
           <div>
             <h2 className="text-xl font-extrabold text-slate-950">
-              Conectar ao PokéHunt ao vivo
+              Conectar & Compartilhar PokéHunt Analyzer
             </h2>
             <p className="mt-0.5 text-sm text-slate-600">
-              Sincronize sua conta real de <strong>pokehunt.com.br/game</strong> automaticamente via
-              extensão ou importe um snapshot JSON.
+              Sincronize sua conta real de <strong>pokehunt.com.br/game</strong> ao vivo ou mande o
+              link com atualização automática pros seus amigos.
             </p>
           </div>
           <button
@@ -159,17 +196,30 @@ export const ConnectModal: React.FC<Props> = ({
           </div>
 
           {shareUrl ? (
-            <div className="mt-2.5 flex flex-wrap items-center gap-2">
-              <code className="min-w-0 flex-1 truncate rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-700">
-                {shareUrl}
-              </code>
-              <button
-                onClick={handleCopyShareLink}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
-              >
-                {copiedShare ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
-                {copiedShare ? "Link copiado!" : "Copiar link"}
-              </button>
+            <div className="mt-2.5 space-y-2">
+              <div className="flex flex-wrap items-center gap-2">
+                <code className="min-w-0 flex-1 truncate rounded-lg border border-emerald-200 bg-white px-2.5 py-1.5 font-mono text-[11px] text-slate-700">
+                  {shareUrl}
+                </code>
+                <button
+                  onClick={handleCopyShareLink}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-emerald-700"
+                >
+                  {copiedShare ? <Check className="h-3.5 w-3.5" /> : <Copy className="h-3.5 w-3.5" />}
+                  {copiedShare ? "Link copiado!" : "Copiar link"}
+                </button>
+                <button
+                  onClick={handleCopyInviteMessage}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-300 bg-white px-3 py-1.5 text-xs font-bold text-emerald-800 hover:bg-emerald-100"
+                >
+                  {copiedInvite ? (
+                    <Check className="h-3.5 w-3.5 text-emerald-600" />
+                  ) : (
+                    <MessageCircle className="h-3.5 w-3.5" />
+                  )}
+                  {copiedInvite ? "Convite copiado!" : "Copiar convite (WhatsApp / Discord)"}
+                </button>
+              </div>
             </div>
           ) : (
             <p className="mt-2 text-xs text-emerald-900">
@@ -183,20 +233,29 @@ export const ConnectModal: React.FC<Props> = ({
             <span className="text-emerald-900/90">
               {updateInfo?.hasUpdate
                 ? `Nova versão v${updateInfo.latestVersion} disponível!`
-                : "Quem instala pelo link via Tampermonkey recebe atualizações automaticamente."}
+                : "Quem instala pelo link via Tampermonkey recebe atualizações sozinho (atalho Alt+A no jogo)."}
             </span>
             <div className="flex items-center gap-2">
-              {updateInfo?.hasUpdate && updateInfo.actionUrl && (
-                <a
-                  href={updateInfo.actionUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700"
-                >
-                  <Download className="h-3 w-3" />
-                  Atualizar v{updateInfo.latestVersion}
-                </a>
-              )}
+              {updateInfo?.hasUpdate &&
+                (updateInfo.canInPlaceReload && onReloadApp ? (
+                  <button
+                    onClick={() => onReloadApp(updateInfo.latestVersion)}
+                    className="inline-flex items-center gap-1 rounded-lg bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700"
+                  >
+                    <RefreshCw className="h-3 w-3" />
+                    Aplicar v{updateInfo.latestVersion} agora
+                  </button>
+                ) : updateInfo.actionUrl ? (
+                  <a
+                    href={updateInfo.actionUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700"
+                  >
+                    <Download className="h-3 w-3" />
+                    Atualizar v{updateInfo.latestVersion}
+                  </a>
+                ) : null)}
               {onCheckUpdates && (
                 <button
                   disabled={checkingUpdate}
@@ -218,41 +277,85 @@ export const ConnectModal: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Chrome / Edge Extension Guide */}
+        {/* Option 1: Tampermonkey 1-Click Auto-Update (aligned with Landing Page!) */}
         <div className="mt-5 rounded-xl border border-blue-200 bg-blue-50/70 p-4">
-          <div className="flex items-center gap-2 text-sm font-bold text-blue-900">
-            <Chrome className="h-4 w-4 text-blue-600" />
-            Opção 1 (Recomendada): Extensão Chrome / Edge com Sincronização ao Vivo
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-blue-950">
+              <Zap className="h-4 w-4 text-blue-600" />
+              Opção 1 (Recomendada): Tampermonkey — 1 Clique + Auto-Update
+            </div>
+            {userscriptUrl && (
+              <a
+                href={userscriptUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg bg-blue-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-blue-700"
+              >
+                <Zap className="h-3 w-3" />
+                Instalar script
+              </a>
+            )}
           </div>
-          <ol className="mt-2.5 list-decimal space-y-1.5 pl-5 text-xs leading-relaxed text-blue-950">
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs leading-relaxed text-blue-950">
             <li>
-              Abra <code className="rounded bg-white px-1.5 py-0.5 font-mono">chrome://extensions</code> (ou{" "}
-              <code className="rounded bg-white px-1.5 py-0.5 font-mono">edge://extensions</code>) e ative{" "}
-              <strong>Modo do desenvolvedor</strong>.
+              Instale o <strong>Tampermonkey</strong> (ou Violentmonkey) no Chrome, Edge, Brave ou Firefox.
             </li>
             <li>
-              Clique em <strong>Carregar sem compactação</strong> e selecione a pasta{" "}
-              <code className="rounded bg-white px-1.5 py-0.5 font-mono">dist-extension</code> deste projeto.
+              No Chrome/Edge: abra <code className="rounded bg-white px-1 py-0.5 font-mono">chrome://extensions</code> → Detalhes do Tampermonkey → ative{" "}
+              <strong>Permitir scripts de usuário</strong>.
             </li>
             <li>
-              Recarregue <code className="rounded bg-white px-1.5 py-0.5 font-mono">https://pokehunt.com.br/game</code>: o botão{" "}
-              <strong>Analisador</strong> aparece no canto inferior direito já lendo seu PC, Time,
-              Nível, Bestiário e Árvore em tempo real — com <strong>Equipar e ir pra lá</strong> funcionando em 1 clique!
+              Clique em <strong>Instalar script</strong> (ou abra o link de convite acima) e dê <strong>F5</strong> em{" "}
+              <code className="rounded bg-white px-1 py-0.5 font-mono">pokehunt.com.br/game</code>.
             </li>
           </ol>
         </div>
 
-        {/* Manual JSON Import */}
+        {/* Option 2: Chrome / Edge Extension (.zip) */}
+        <div className="mt-3 rounded-xl border border-slate-200 bg-slate-50/80 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-slate-900">
+              <Chrome className="h-4 w-4 text-slate-600" />
+              Opção 2: Extensão Chrome / Edge (.zip, sem Tampermonkey)
+            </div>
+            {extZipUrl && (
+              <a
+                href={extZipUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-700 hover:bg-slate-100"
+              >
+                <Download className="h-3 w-3" />
+                Baixar .zip
+              </a>
+            )}
+          </div>
+          <ol className="mt-2 list-decimal space-y-1 pl-5 text-xs leading-relaxed text-slate-700">
+            <li>
+              Extraia o <code className="rounded bg-white px-1 py-0.5 font-mono">.zip</code> (ou use a pasta{" "}
+              <code className="rounded bg-white px-1 py-0.5 font-mono">dist-extension</code>), abra{" "}
+              <code className="rounded bg-white px-1 py-0.5 font-mono">chrome://extensions</code> e ative o{" "}
+              <strong>Modo do desenvolvedor</strong>.
+            </li>
+            <li>
+              Clique em <strong>Carregar sem compactação</strong> e recarregue{" "}
+              <code className="rounded bg-white px-1 py-0.5 font-mono">pokehunt.com.br/game</code> (use{" "}
+              <code className="rounded bg-white px-1 py-0.5 font-mono">Alt+A</code> para abrir/fechar).
+            </li>
+          </ol>
+        </div>
+
+        {/* Option 3: Manual JSON Import / Export */}
         <div className="mt-5">
           <label className="flex items-center gap-2 text-sm font-bold text-slate-800">
             <Upload className="h-4 w-4 text-slate-500" />
-            Opção 2: Importar Snapshot JSON
+            Backup / Importar Snapshot JSON
           </label>
           <textarea
             value={jsonText}
             onChange={(e) => setJsonText(e.target.value)}
-            rows={5}
-            placeholder='Cole aqui o JSON copiado pelo botão "Copiar JSON atual" da extensão...'
+            rows={4}
+            placeholder='Cole aqui o JSON copiado pelo botão "Copiar JSON atual"...'
             className="mt-2 w-full rounded-xl border border-slate-300 bg-slate-50 p-3 font-mono text-xs text-slate-800 outline-none focus:border-blue-500 focus:bg-white"
           />
           {error && <p className="mt-1.5 text-xs font-semibold text-rose-600">{error}</p>}

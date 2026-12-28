@@ -1,13 +1,32 @@
 import type { MarketQueryKey, PlacarCategory } from "./liveMetaTypes";
 import type {
+  BallId,
+  BallRule,
   DayCareState,
   EqRule,
+  EvolutionStoneKey,
+  EvolutionStoneMap,
   LiveSessionStats,
   MoveRule,
   PlayerState,
   PokeMon,
   PotionRule,
 } from "./types";
+
+const VALID_STONE_KEYS: EvolutionStoneKey[] = ["fire", "water", "thunder", "leaf", "moon", "token"];
+
+function parsePedras(raw: unknown): EvolutionStoneMap | undefined {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return undefined;
+  const obj = raw as Record<string, unknown>;
+  const out: EvolutionStoneMap = {};
+  for (const k of VALID_STONE_KEYS) {
+    const v = obj[k];
+    if (typeof v === "number" && Number.isFinite(v) && v >= 0) {
+      out[k] = Math.floor(v);
+    }
+  }
+  return out;
+}
 
 export interface RawLiveSnapshot {
   pokeState?: {
@@ -23,6 +42,10 @@ export interface RawLiveSnapshot {
     cr?: DayCareState;
     eq?: EqRule[];
     pocoes?: PotionRule[];
+    bolas?: BallRule[];
+    balls?: Partial<Record<BallId, number>>;
+    ganhas?: Partial<Record<BallId, number>>;
+    pedras?: EvolutionStoneMap;
     dsWeek?: string | number;
     dsBest?: number;
     listed?: (number | { uid?: number })[];
@@ -93,42 +116,58 @@ export interface RawLiveSnapshot {
 
 function parseLiveSession(raw: RawLiveSnapshot): LiveSessionStats | null {
   const ds = raw.domSession;
+  const run = raw.estaSessao?.run;
+  const hasRun = Boolean(run && typeof run.from === "number" && run.from > 0);
+  const runEnd = hasRun && run!.ate && run!.ate > 0 ? run!.ate : Date.now();
+  const runElapsedMs = hasRun ? Math.max(10_000, runEnd - run!.from!) : 0;
+  const runHrs = runElapsedMs > 0 ? runElapsedMs / 3_600_000 : 0;
+  const runOakPerHour = hasRun && runHrs > 0 ? Math.round((run!.oak ?? 0) / runHrs) : undefined;
+  const runSpendPerHour = hasRun && runHrs > 0 ? Math.round((run!.balls ?? 0) / runHrs) : undefined;
+
   if (ds && (ds.trainerXpPerHour > 0 || ds.kills > 0)) {
-    const hrs = Math.max(1 / 60, ds.elapsedMs / 3_600_000);
+    const elapsedMs = hasRun ? Math.max(runElapsedMs, ds.elapsedMs) : ds.elapsedMs;
+    const hrs = Math.max(1 / 60, elapsedMs / 3_600_000);
+    const throwsCount = Math.max(ds.throws, run?.throws ?? 0);
+    const caughtCount = Math.max(ds.caught, run?.caught ?? 0);
     return {
-      elapsedMs: ds.elapsedMs,
+      huntName: raw.estaSessao?.hunt,
+      elapsedMs,
       trainerXpPerHour: ds.trainerXpPerHour,
       isTrainerXp: ds.isTrainerXp,
       profitPerHour: ds.profitPerHour,
-      kills: ds.kills,
-      killsPerHour: Math.round(ds.kills / hrs),
-      faints: ds.faints,
-      caught: ds.caught,
-      throws: ds.throws,
-      shiny: ds.shiny ?? 0,
+      oakPerHour: runOakPerHour,
+      spendPerHour: runSpendPerHour,
+      catchRatePct: throwsCount > 0 ? Math.round((caughtCount / throwsCount) * 1000) / 10 : undefined,
+      kills: Math.max(ds.kills, run?.kills ?? 0),
+      killsPerHour: Math.round(Math.max(ds.kills, run?.kills ?? 0) / hrs),
+      faints: Math.max(ds.faints, run?.down ?? 0),
+      caught: caughtCount,
+      throws: throwsCount,
+      shiny: Math.max(ds.shiny ?? 0, run?.shiny ?? 0),
     };
   }
 
-  const run = raw.estaSessao?.run;
-  if (run && typeof run.from === "number" && run.from > 0) {
-    const end = run.ate && run.ate > 0 ? run.ate : Date.now();
-    const elapsedMs = Math.max(10_000, end - run.from);
-    const hrs = elapsedMs / 3_600_000;
+  if (hasRun && run) {
     const txp = run.txp ?? run.xp ?? 0;
     const oak = run.oak ?? 0;
     const balls = run.balls ?? 0;
     const kills = run.kills ?? 0;
+    const throwsCount = run.throws ?? 0;
+    const caughtCount = run.caught ?? 0;
     return {
       huntName: raw.estaSessao?.hunt,
-      elapsedMs,
-      trainerXpPerHour: Math.round(txp / hrs),
+      elapsedMs: runElapsedMs,
+      trainerXpPerHour: Math.round(txp / runHrs),
       isTrainerXp: true,
-      profitPerHour: Math.round((oak - balls) / hrs),
+      profitPerHour: Math.round((oak - balls) / runHrs),
+      oakPerHour: runOakPerHour,
+      spendPerHour: runSpendPerHour,
+      catchRatePct: throwsCount > 0 ? Math.round((caughtCount / throwsCount) * 1000) / 10 : undefined,
       kills,
-      killsPerHour: Math.round(kills / hrs),
+      killsPerHour: Math.round(kills / runHrs),
       faints: run.down ?? 0,
-      caught: run.caught ?? 0,
-      throws: run.throws ?? 0,
+      caught: caughtCount,
+      throws: throwsCount,
       shiny: run.shiny ?? 0,
     };
   }
@@ -168,12 +207,15 @@ export function normalizeRawSnapshot(raw: RawLiveSnapshot, prev?: PlayerState): 
     ? ps!.box
     : prevLive?.box ?? [];
 
+  // Prioritize live active slot `ps.active` over pinned `ps.titular` (fixes wrong activeUid after swaps/auto-switch!)
   const activeUid =
-    typeof ps?.titular === "number"
-      ? ps.titular
-      : typeof ps?.active === "number" && ps.active >= 0 && party[ps.active]
-        ? party[ps.active].uid
-        : prevLive?.activeUid ?? party[0]?.uid ?? null;
+    typeof ps?.active === "number" && ps.active >= 0 && party[ps.active]
+      ? party[ps.active].uid
+      : typeof ps?.titular === "number" && party.some((m) => m.uid === ps.titular)
+        ? ps.titular
+        : prevLive?.activeUid != null && party.some((m) => m.uid === prevLive.activeUid)
+          ? prevLive.activeUid
+          : party[0]?.uid ?? null;
 
   const maxMonLv = [...party, ...box].reduce((m, p) => Math.max(m, p.lv || 1), 1);
   const trainerLevel =
@@ -285,6 +327,9 @@ export function normalizeRawSnapshot(raw: RawLiveSnapshot, prev?: PlayerState): 
         .filter((x): x is number => x !== null)
     : prevLive?.listedUids ?? [];
 
+  // NEVER use `ps.pcGold` as PokeGold (pcGold is the 0..4 PC box expansion slot count in PokéHunt!)
+  const parsedPedras = ps?.pedras !== undefined ? parsePedras(ps.pedras) ?? {} : prevLive?.pedras;
+
   return {
     source: "live",
     trainerName,
@@ -301,7 +346,7 @@ export function normalizeRawSnapshot(raw: RawLiveSnapshot, prev?: PlayerState): 
       : prevLive?.trainerTree ?? { n: {} },
     bestiary: bestiaryProgress,
     bestiaryClaimed,
-    gold: raw.playerStats?.gold ?? ps?.pcGold ?? prevLive?.gold ?? 0,
+    gold: raw.playerStats?.gold ?? prevLive?.gold ?? 0,
     rareCandies: ps?.candy ?? ps?.rc ?? prevLive?.rareCandies ?? 0,
     premium: isPremium,
     xpScrollActive,
@@ -318,6 +363,10 @@ export function normalizeRawSnapshot(raw: RawLiveSnapshot, prev?: PlayerState): 
     dayCare: ps?.cr ?? prevLive?.dayCare,
     eqRules: Array.isArray(ps?.eq) ? ps!.eq : prevLive?.eqRules,
     potions: Array.isArray(ps?.pocoes) ? ps!.pocoes : prevLive?.potions,
+    pedras: parsedPedras,
+    ballRules: Array.isArray(ps?.bolas) ? ps!.bolas : prevLive?.ballRules,
+    ballBag: ps?.balls && typeof ps.balls === "object" ? ps.balls : prevLive?.ballBag,
+    giftedBalls: ps?.ganhas && typeof ps.ganhas === "object" ? ps.ganhas : prevLive?.giftedBalls,
     liveSession,
     dsWeek: ps?.dsWeek ?? prevLive?.dsWeek,
     dsBest: typeof ps?.dsBest === "number" ? ps.dsBest : prevLive?.dsBest,
@@ -345,6 +394,8 @@ export type LiveCommand =
   | { kind: "apply-moves"; leadUid: number; moveRules: MoveRule[] }
   | { kind: "apply-eq"; eq: EqRule[] }
   | { kind: "apply-potions"; pocoes: PotionRule[] }
+  | { kind: "apply-bolas"; bolas: BallRule[] }
+  | { kind: "set-offline-hunt"; hunt: string }
   | {
       kind: "execute-upgrade";
       uid: number;
@@ -353,6 +404,7 @@ export type LiveCommand =
       useCandies?: number;
       targetLv?: number;
       evolveChain?: string[];
+      requiredStones?: EvolutionStoneKey[];
       equipPartyUids?: number[];
       equipLeadUid?: number;
       moveRules?: MoveRule[];
@@ -364,6 +416,7 @@ export type LiveCommand =
   | { kind: "fetch-boards" }
   | { kind: "fetch-market-quotes"; keys: MarketQueryKey[] }
   | { kind: "cancel-market-quotes" }
+  | { kind: "reload-app"; version: string }
   | { kind: "close-drawer" }
   | { kind: "toggle-dock" };
 
@@ -377,7 +430,7 @@ export function sendLiveCommand(command: LiveCommand): Promise<LiveActionResult>
       return;
     }
 
-    if (command.kind === "close-drawer" || command.kind === "toggle-dock") {
+    if (command.kind === "close-drawer" || command.kind === "toggle-dock" || command.kind === "reload-app") {
       window.parent.postMessage({ channel: "pokehunt-analyzer-ui", reqId: "ui", command }, "*");
       resolve({ ok: true, message: "OK" });
       return;

@@ -139,6 +139,26 @@ export interface EqRule {
   se?: EqCondition[];
 }
 
+export type EvolutionStoneKey = "fire" | "water" | "thunder" | "leaf" | "moon" | "token";
+export type EvolutionStoneMap = Partial<Record<EvolutionStoneKey, number>>;
+
+export type BallId = "free" | "poke" | "great" | "ultra" | "master";
+
+export type BallCond =
+  | { t: "shiny" }
+  | { t: "nova" }
+  | { t: "tier"; v: 0 | 1 | 2 | 3 | 4 }
+  | { t: "rar"; v: number }
+  | { t: "nv"; op: "ge" | "le"; v: number }
+  | { t: "so"; sp: string[] }
+  | { t: "nao"; sp: string[] };
+
+export interface BallRule {
+  bola: BallId;
+  on: boolean;
+  ou: BallCond[][];
+}
+
 export interface PokeMon {
   uid: number;
   sp: string;
@@ -155,6 +175,8 @@ export interface PokeMon {
   tier?: PokemonTier; // optional explicit override for manual/demo
   nk?: string; // nickname
   fv?: boolean; // favorite
+  fd?: boolean | string; // folder / protected flag from server O5()
+  lockTier?: boolean | string; // locked tier flag from server O5()
   ms?: string | boolean; // seasonal skin
   sk?: string; // custom skin
   gb?: string[]; // learned moves
@@ -195,6 +217,9 @@ export interface LiveSessionStats {
   trainerXpPerHour: number;
   isTrainerXp?: boolean;
   profitPerHour: number;
+  oakPerHour?: number;
+  spendPerHour?: number;
+  catchRatePct?: number;
   kills: number;
   killsPerHour: number;
   faints: number;
@@ -242,6 +267,10 @@ export interface PlayerState {
   dayCare?: DayCareState;
   eqRules?: EqRule[];
   potions?: PotionRule[];
+  pedras?: EvolutionStoneMap;
+  ballRules?: BallRule[];
+  ballBag?: Partial<Record<BallId, number>>;
+  giftedBalls?: Partial<Record<BallId, number>>;
   liveSession?: LiveSessionStats | null;
   dsWeek?: string | number;
   dsBest?: number;
@@ -384,7 +413,15 @@ export interface PokemonEvaluation {
   bestHuntId: string | null;
   bestHuntName: string | null;
   bestHuntXpPerHour: number;
-  canEvolveTo: { species: SpeciesData; ready: boolean; reqLevel?: number; needsToken?: boolean } | null;
+  canEvolveTo: {
+    species: SpeciesData;
+    ready: boolean;
+    reqLevel?: number;
+    needsToken?: boolean;
+    needsStone?: boolean;
+    stoneKey?: EvolutionStoneKey | null;
+    missingStone?: boolean;
+  } | null;
   fusionDuplicates: PokeMon[];
   maxFusion: number;
   roles: string[];
@@ -418,6 +455,7 @@ export interface ActionableAdvice {
       | "equip-team"
       | "apply-moves"
       | "apply-potions"
+      | "apply-bolas"
       | "execute-upgrade"
       | "evolve-mon"
       | "fuse-mon"
@@ -429,6 +467,7 @@ export interface ActionableAdvice {
     toSpeciesId?: string;
     copyUid?: number;
     upgradeStep?: HyperXpStep;
+    ballRules?: BallRule[];
   };
 }
 
@@ -446,7 +485,10 @@ export interface HyperXpStep {
   toSpeciesId?: string;
   targetLv?: number;
   evolveChain?: string[];
+  requiredStones?: EvolutionStoneKey[];
   fodderUid?: number | null;
+  fusionCandies?: number;
+  fusionGold?: number;
   candiesNeeded: number;
   candiesOwned: number;
   goldCostToBuyCandies: number;
