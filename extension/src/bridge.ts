@@ -1029,12 +1029,11 @@ function handlePokeEvent(evObj: Record<string, unknown>) {
   } else if (kind === "market") {
     const q = (evObj.q && typeof evObj.q === "object" ? evObj.q : {}) as Record<string, unknown>;
     const sp = typeof q.sp === "string" ? q.sp : "";
-    // Ignore generic browse/auto-reload pages (`sp === ""`) to avoid polluting quote LRU cache
-    if (!sp) return;
     const shiny = Boolean(q.shiny);
     const tier = typeof q.tier === "string" && q.tier ? q.tier : null;
     const cur = q.cur === "coin" ? "coin" : "gold";
-    const key = `${sp}|${shiny ? 1 : 0}|${tier ?? ""}|${cur}`;
+    // Store generic market browse pages in a single dedicated `__browse__` slot without polluting species quote LRU!
+    const key = sp ? `${sp}|${shiny ? 1 : 0}|${tier ?? ""}|${cur}` : `__browse__|${cur}`;
 
     const rawRows = Array.isArray(evObj.rows) ? evObj.rows : [];
     const compactRows = [];
@@ -1044,15 +1043,17 @@ function handlePokeEvent(evObj: Record<string, unknown>) {
       // Skip non-Pokémon goods/items (`mystic`, `pedra`, `house`)
       if (row.good !== undefined) continue;
       if (typeof row.sp !== "string" || typeof row.price !== "number") continue;
-      const ivArr = Array.isArray(row.iv) ? row.iv : null;
-      const ivSum = ivArr
-        ? ivArr.reduce((a: number, b: unknown) => a + (typeof b === "number" ? b : 0), 0)
-        : undefined;
+      const ivArr =
+        Array.isArray(row.iv) && row.iv.length === 6 && row.iv.every((n) => typeof n === "number")
+          ? (row.iv as number[])
+          : undefined;
+      const ivSum = ivArr ? ivArr.reduce((a, b) => a + b, 0) : undefined;
       compactRows.push({
         id: row.id,
         sp: row.sp,
         lv: typeof row.lv === "number" ? row.lv : 1,
         tier: inferTier(row.iv, row.tb, row.tr),
+        iv: ivArr,
         ivSum,
         sh: Boolean(row.sh),
         fu: typeof row.fu === "number" ? row.fu : 0,

@@ -22,6 +22,7 @@ import {
   getSpriteUrl,
   xpProgressOf,
 } from "../engine/pokehuntMath";
+import { scorePokemon0to10 } from "../engine/pokemonScore";
 import type {
   LiveLevelUpInfo,
   PlayerState,
@@ -35,6 +36,7 @@ import {
   formatXpCompact,
   getTypeTheme,
 } from "../utils/format";
+import { PokemonScoreCard } from "./PokemonScoreCard";
 
 interface Props {
   roster: PokemonEvaluation[];
@@ -51,16 +53,7 @@ interface Props {
   onSimulateMon: (uid: number) => void;
 }
 
-type SortKey = "power" | "dps" | "ehp" | "bench" | "iv" | "lv";
-
-const IV_STAT_LABELS = ["HP", "ATK", "DEF", "SpA", "SpD", "SPE"] as const;
-
-const VERDICT_BADGE: Record<PokemonEvaluation["ivVerdict"], { label: string; cls: string }> = {
-  elite: { label: "IV Elite", cls: "bg-amber-100 text-amber-800" },
-  bom: { label: "IV Bom", cls: "bg-emerald-100 text-emerald-800" },
-  mediano: { label: "IV Mediano", cls: "bg-slate-100 text-slate-700" },
-  fraco: { label: "IV Fraco", cls: "bg-rose-100 text-rose-700" },
-};
+type SortKey = "power" | "score" | "dps" | "ehp" | "bench" | "iv" | "lv";
 
 export const RosterView: React.FC<Props> = ({
   roster,
@@ -137,6 +130,12 @@ export const RosterView: React.FC<Props> = ({
     }
   };
 
+  const scoreByUid = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof scorePokemon0to10>>();
+    for (const r of roster) map.set(r.mon.uid, scorePokemon0to10(r.mon));
+    return map;
+  }, [roster]);
+
   const filtered = useMemo(() => {
     const q = search.trim().toLowerCase();
     return roster
@@ -155,6 +154,12 @@ export const RosterView: React.FC<Props> = ({
       })
       .sort((a, b) => {
         switch (sortBy) {
+          case "score":
+            return (
+              (scoreByUid.get(b.mon.uid)?.overall ?? 0) -
+                (scoreByUid.get(a.mon.uid)?.overall ?? 0) ||
+              b.powerScore - a.powerScore
+            );
           case "dps":
             return b.baseDps - a.baseDps;
           case "ehp":
@@ -169,7 +174,7 @@ export const RosterView: React.FC<Props> = ({
             return b.powerScore - a.powerScore;
         }
       });
-  }, [roster, search, tierFilter, quickFilter, sortBy]);
+  }, [roster, search, tierFilter, quickFilter, sortBy, scoreByUid]);
 
   const selected = useMemo(
     () => filtered.find((r) => r.mon.uid === selectedMonUid) ?? filtered[0] ?? null,
@@ -182,7 +187,6 @@ export const RosterView: React.FC<Props> = ({
   const evoCount = roster.filter((r) => r.canEvolveTo?.ready).length;
 
   const renderInspector = (monEval: PokemonEvaluation, onCloseSheet?: () => void) => {
-    const verdict = VERDICT_BADGE[monEval.ivVerdict];
     const xpInfo = xpProgressOf(monEval.mon);
     const effLv = effectiveLevelOf(monEval.mon, trainerLevel);
     const monUp = recentLevelUps[monEval.mon.uid];
@@ -399,48 +403,10 @@ export const RosterView: React.FC<Props> = ({
           </div>
         )}
 
-        {/* 6-Stat IV Breakdown Bars */}
-        {monEval.mon.iv && monEval.mon.iv.length === 6 && (
-          <div className="mt-4 rounded-xl border border-slate-200 bg-slate-50/70 p-3">
-            <div className="flex items-center justify-between text-xs">
-              <span className="font-bold text-slate-700">
-                IVs Individuais ({formatDec(monEval.ivPct)}% total ·{" "}
-                {formatDec(monEval.effectiveIvPct)}% efetivo)
-              </span>
-              <span className={`rounded-full px-2 py-0.5 text-[10px] font-extrabold ${verdict.cls}`}>
-                {verdict.label}
-              </span>
-            </div>
-            <div className="mt-2 grid grid-cols-6 gap-1.5">
-              {monEval.mon.iv.map((val, i) => {
-                const pct = Math.round((val / 31) * 100);
-                const barColor =
-                  val === 31
-                    ? "bg-amber-400"
-                    : val >= 25
-                      ? "bg-emerald-500"
-                      : val >= 15
-                        ? "bg-blue-500"
-                        : "bg-rose-400";
-                return (
-                  <div key={IV_STAT_LABELS[i]} className="text-center">
-                    <div className="text-[10px] font-bold text-slate-500">{IV_STAT_LABELS[i]}</div>
-                    <div className="mx-auto mt-1 h-1.5 w-full overflow-hidden rounded-full bg-slate-200">
-                      <div className={`h-full rounded-full ${barColor}`} style={{ width: `${pct}%` }} />
-                    </div>
-                    <div
-                      className={`mt-0.5 text-[11px] font-extrabold ${
-                        val === 31 ? "text-amber-600" : "text-slate-800"
-                      }`}
-                    >
-                      {val}
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-        )}
+        {/* Nota 0–10 + Hexagonal Radar Chart (IVs deste / Status da espécie) */}
+        <div className="mt-4">
+          <PokemonScoreCard mon={monEval.mon} />
+        </div>
 
         {/* Combat Stats Grid */}
         <div className="mt-3.5 grid grid-cols-2 gap-2">
@@ -679,6 +645,7 @@ export const RosterView: React.FC<Props> = ({
           className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-semibold text-slate-700 outline-none focus:border-blue-500"
         >
           <option value="power">Força no Jogo (⚔)</option>
+          <option value="score">Nota (0–10)</option>
           <option value="dps">DPS Base</option>
           <option value="ehp">Resistência (EHP)</option>
           <option value="bench">Valor de Banco</option>
@@ -796,8 +763,27 @@ export const RosterView: React.FC<Props> = ({
                     </div>
 
                     <div className="shrink-0 text-right">
-                      <div className="text-sm font-extrabold text-slate-900">
-                        ⚔ {formatInt(item.powerScore)}
+                      <div className="flex items-center justify-end gap-1.5">
+                        {(() => {
+                          const sc = scoreByUid.get(item.mon.uid);
+                          if (!sc) return null;
+                          return (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 text-[10px] font-black ${
+                                sc.overall >= 8.5
+                                  ? "bg-emerald-100 text-emerald-800"
+                                  : sc.overall >= 7.0
+                                    ? "bg-blue-100 text-blue-800"
+                                    : "bg-slate-100 text-slate-600"
+                              }`}
+                            >
+                              {sc.overallInt}/10
+                            </span>
+                          );
+                        })()}
+                        <span className="text-sm font-extrabold text-slate-900">
+                          ⚔ {formatInt(item.powerScore)}
+                        </span>
                       </div>
                       <div className="text-[11px] text-slate-500">
                         {formatInt(item.baseDps)} DPS

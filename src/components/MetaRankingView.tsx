@@ -7,12 +7,14 @@ import {
   Flame,
   Home,
   RefreshCw,
+  Search,
   Shield,
   Sparkles,
   Store,
   Swords,
   TrendingUp,
   Trophy,
+  X,
   Zap,
 } from "lucide-react";
 import kantoMetaRaw from "../data/kanto-meta.json";
@@ -24,10 +26,17 @@ import {
   getTypeOfDayInfo,
 } from "../engine/eventsCalendar";
 import { aggregateMostUsedPokemon, valuePlayerBox } from "../engine/liveMeta";
-import type { LiveMetaState, MarketQueryKey, PlacarCategory } from "../engine/liveMetaTypes";
-import { getSpecies, getSpriteUrl, tierOf, TYPE_PT } from "../engine/pokehuntMath";
+import type {
+  CompactMarketListing,
+  LiveMetaState,
+  MarketQueryKey,
+  PlacarCategory,
+} from "../engine/liveMetaTypes";
+import { DB, getSpecies, getSpriteUrl, tierOf, TYPE_PT } from "../engine/pokehuntMath";
+import { computeLevelTierList, scorePokemon0to10 } from "../engine/pokemonScore";
 import type { PlayerState, PokemonTier, PokeMon } from "../engine/types";
 import { TIER_COLORS, formatDec, formatInt, formatXpCompact, getTypeTheme } from "../utils/format";
+import { PokemonScoreCard } from "./PokemonScoreCard";
 
 interface KantoCarryEntry {
   id: string;
@@ -130,10 +139,11 @@ interface Props {
   onFetchMarketQuotes: (keys: MarketQueryKey[]) => Promise<void>;
   onEquipCounterTeam: (mons: PokeMon[], label: string) => void;
   onSelectHunt: (huntId: string) => void;
+  onHuntWithMon?: (uid: number) => void;
 }
 
 type SubTab = "leaderboard" | "tierlist" | "market" | "events";
-type TierSubMode = "carries" | "boss" | "bench" | "brackets" | "types";
+type TierSubMode = "byLevel" | "carries" | "boss" | "bench" | "brackets" | "types";
 
 const PLACAR_CATS: { id: PlacarCategory; label: string }[] = [
   { id: "time", label: "Time DPS" },
@@ -161,10 +171,22 @@ export const MetaRankingView: React.FC<Props> = ({
   onFetchMarketQuotes,
   onEquipCounterTeam,
   onSelectHunt,
+  onHuntWithMon,
 }) => {
-  const [sub, setSub] = useState<SubTab>("leaderboard");
+  const [sub, setSub] = useState<SubTab>("tierlist");
   const [placarCat, setPlacarCat] = useState<PlacarCategory>("time");
-  const [tierMode, setTierMode] = useState<TierSubMode>("carries");
+  const [tierMode, setTierMode] = useState<TierSubMode>("byLevel");
+  const [tierLevelOverride, setTierLevelOverride] = useState<number | null>(null);
+  const [tierOwnedOnly, setTierOwnedOnly] = useState(false);
+  const [inspectedMarketMon, setInspectedMarketMon] = useState<{
+    mon: PokeMon;
+    title: string;
+    price?: number;
+    verdictLabel?: string;
+  } | null>(null);
+  const [manualSp, setManualSp] = useState<string>("alakazam");
+  const [manualLv, setManualLv] = useState<number>(Math.min(100, Math.max(10, player.trainerLevel)));
+  const [manualTier, setManualTier] = useState<PokemonTier>("A");
   const [selectedTypeCounter, setSelectedTypeCounter] = useState<string>("psychic");
   const [loadingLb, setLoadingLb] = useState(false);
   const [loadingMarket, setLoadingMarket] = useState(false);
@@ -196,6 +218,90 @@ export const MetaRankingView: React.FC<Props> = ({
     () => valuePlayerBox(player, liveMeta.marketBuckets, clockTick),
     [player, liveMeta.marketBuckets, clockTick]
   );
+
+  const effectiveTierLv = Math.min(100, Math.max(5, tierLevelOverride ?? player.trainerLevel));
+  const levelTierList = useMemo(
+    () => computeLevelTierList(player, effectiveTierLv),
+    [player, effectiveTierLv]
+  );
+
+  // Live Market Listings Evaluator (scores every Pokémon seen in Market browse or quotes!)
+  const analyzedMarketListings = useMemo(() => {
+    const seenIds = new Set<number>();
+    const out: {
+      listing: CompactMarketListing;
+      mon: PokeMon;
+      score: ReturnType<typeof scorePokemon0to10>;
+      refPricePg: number | null;
+      diffPct: number | null;
+      dealTag: "pechincha" | "bom" | "justo" | "caro" | "sem_ref";
+    }[] = [];
+
+    for (const bucket of Object.values(liveMeta.marketBuckets)) {
+      if (bucket.cur !== "gold") continue;
+      const validPrices = bucket.rows
+        .filter((r) => !r.mine && r.price > 0)
+        .map((r) => r.price)
+        .sort((a, b) => a - b);
+      const med = validPrices.length >= 2 ? validPrices[Math.floor(validPrices.length / 2)] : null;
+      const refPricePg =
+        bucket.hist && bucket.hist.n >= 2 && bucket.hist.avg > 0
+          ? Math.round(bucket.hist.avg)
+          : med;
+
+      for (const row of bucket.rows) {
+        if (seenIds.has(row.id) || row.price <= 0) continue;
+        seenIds.add(row.id);
+        const mon: PokeMon = {
+          uid: row.id,
+          sp: row.sp,
+          lv: row.lv,
+          tier: row.tier,
+          tr: row.tier,
+          iv:
+            row.iv && row.iv.length === 6
+              ? ([row.iv[0], row.iv[1], row.iv[2], row.iv[3], row.iv[4], row.iv[5]] as [
+                  number,
+                  number,
+                  number,
+                  number,
+                  number,
+                  number,
+                ])
+              : undefined,
+          sh: row.sh,
+          fu: row.fu,
+          rf: row.rf,
+          ms: row.hasSkin ? true : undefined,
+        };
+        const score = scorePokemon0to10(mon);
+        const diffPct =
+          refPricePg && refPricePg > 0
+            ? Math.round(((row.price - refPricePg) / refPricePg) * 100)
+            : null;
+        const dealTag: "pechincha" | "bom" | "justo" | "caro" | "sem_ref" =
+          diffPct === null
+            ? "sem_ref"
+            : diffPct <= -18
+              ? "pechincha"
+              : diffPct <= -5
+                ? "bom"
+                : diffPct <= 15
+                  ? "justo"
+                  : "caro";
+        out.push({ listing: row, mon, score, refPricePg, diffPct, dealTag });
+      }
+    }
+
+    return out
+      .sort((a, b) => {
+        // Prioritize bargains with high 0-10 score first
+        const valA = a.score.overall * 10 - (a.diffPct ?? 0) * 0.5;
+        const valB = b.score.overall * 10 - (b.diffPct ?? 0) * 0.5;
+        return valB - valA;
+      })
+      .slice(0, 35);
+  }, [liveMeta.marketBuckets]);
 
   // Events & Calendar (refreshed live via clockTick)
   const typeOfDay = useMemo(() => getTypeOfDayInfo(player, clockTick), [player, clockTick]);
@@ -267,9 +373,9 @@ export const MetaRankingView: React.FC<Props> = ({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-200/70 p-1">
           {[
+            { id: "tierlist" as const, label: "Tier List p/ Nível", icon: <Crown className="h-3.5 w-3.5" /> },
+            { id: "market" as const, label: "Análise Mercado", icon: <Store className="h-3.5 w-3.5" /> },
             { id: "leaderboard" as const, label: "Leaderboard ao Vivo", icon: <Trophy className="h-3.5 w-3.5" /> },
-            { id: "tierlist" as const, label: "Tier List Kanto", icon: <Crown className="h-3.5 w-3.5" /> },
-            { id: "market" as const, label: "Mercado (Meu PC)", icon: <Store className="h-3.5 w-3.5" /> },
             { id: "events" as const, label: "Eventos & Hoje", icon: <Calendar className="h-3.5 w-3.5" /> },
           ].map((t) => (
             <button
@@ -528,6 +634,7 @@ export const MetaRankingView: React.FC<Props> = ({
             </div>
             <div className="flex flex-wrap gap-1 rounded-xl bg-slate-100 p-1">
               {[
+                { id: "byLevel" as const, label: `Seu Nível (Nv ${effectiveTierLv})` },
                 { id: "carries" as const, label: "Top Caçadas (XP/h)" },
                 { id: "boss" as const, label: "Chefes & Ginásios" },
                 { id: "bench" as const, label: "Banco & Combos" },
@@ -546,6 +653,155 @@ export const MetaRankingView: React.FC<Props> = ({
               ))}
             </div>
           </div>
+
+          {tierMode === "byLevel" && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
+                <div>
+                  <h3 className="text-sm font-extrabold text-slate-950">
+                    Veja quem rende mais no Nível {effectiveTierLv}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-slate-500">
+                    A tier list põe as espécies em 4 tiers. O <strong>número grande</strong> é a nota no seu nível (base 100). Entre parênteses <strong>(ex.: 106)</strong>, a nota se ele fosse <strong>Tier S</strong> no jogo.
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <label className="inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700">
+                    <span>Nível: {effectiveTierLv}</span>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      value={effectiveTierLv}
+                      onChange={(e) => setTierLevelOverride(Number(e.target.value))}
+                      className="w-24 accent-blue-600"
+                    />
+                    {tierLevelOverride !== null && (
+                      <button
+                        type="button"
+                        onClick={() => setTierLevelOverride(null)}
+                        className="text-[10px] font-extrabold text-blue-600 hover:underline"
+                      >
+                        Meu ({player.trainerLevel})
+                      </button>
+                    )}
+                  </label>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700">
+                    <input
+                      type="checkbox"
+                      checked={tierOwnedOnly}
+                      onChange={(e) => setTierOwnedOnly(e.target.checked)}
+                      className="accent-blue-600"
+                    />
+                    Só meus / evoluíveis
+                  </label>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                {levelTierList.tiers.map((bucket) => {
+                  const items = tierOwnedOnly
+                    ? bucket.entries.filter((e) => e.ownership !== "none")
+                    : bucket.entries;
+                  if (items.length === 0) return null;
+                  const railStyle =
+                    bucket.tier === 1
+                      ? "bg-rose-700 text-white"
+                      : bucket.tier === 2
+                        ? "bg-amber-600 text-white"
+                        : bucket.tier === 3
+                          ? "bg-sky-600 text-white"
+                          : "bg-slate-500 text-white";
+                  return (
+                    <div
+                      key={bucket.tier}
+                      className="flex overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs"
+                    >
+                      <div
+                        className={`flex w-14 shrink-0 flex-col items-center justify-center px-2 py-3 text-center sm:w-16 ${railStyle}`}
+                      >
+                        <span className="text-[10px] font-bold uppercase opacity-90">Tier</span>
+                        <span className="text-2xl font-black leading-none">{bucket.tier}</span>
+                      </div>
+
+                      <div className="min-w-0 flex-1 p-3.5">
+                        <div className="mb-2.5 text-xs font-bold text-slate-500">
+                          {bucket.label} ({items.length})
+                        </div>
+                        <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                          {items.map((entry) => {
+                            const theme = getTypeTheme(entry.species.types[0]);
+                            const highlighted = entry.ownership !== "none";
+                            return (
+                              <button
+                                key={entry.speciesId}
+                                type="button"
+                                onClick={() => {
+                                  if (entry.ownership === "owned" && entry.ownedUid != null && onHuntWithMon) {
+                                    onHuntWithMon(entry.ownedUid);
+                                  } else if (entry.bestHuntId) {
+                                    onSelectHunt(entry.bestHuntId);
+                                  }
+                                }}
+                                title={
+                                  entry.ownership === "owned"
+                                    ? `Clique para caçar com seu ${entry.species.name}`
+                                    : entry.ownership === "evolve"
+                                      ? `Você tem ${entry.evolveFromName} — evolua para ${entry.species.name}`
+                                      : entry.bestHuntName
+                                        ? `Melhor caçada: ${entry.bestHuntName}`
+                                        : undefined
+                                }
+                                className={`flex items-center gap-2.5 rounded-xl border p-2.5 text-left transition hover:shadow-xs ${
+                                  highlighted
+                                    ? "border-blue-400 bg-blue-50/35 hover:bg-blue-50/70"
+                                    : "border-slate-200 bg-white hover:border-slate-300"
+                                }`}
+                              >
+                                <div
+                                  className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+                                  style={{ backgroundColor: theme.cardBg }}
+                                >
+                                  <img
+                                    src={getSpriteUrl(entry.speciesId, Boolean(entry.ownedMon?.sh))}
+                                    alt={entry.species.name}
+                                    className="pixel-sprite h-9 w-9 object-contain"
+                                  />
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <div className="truncate text-xs font-extrabold text-slate-900">
+                                    {entry.species.name}
+                                  </div>
+                                  <div className="mt-0.5 flex flex-wrap items-baseline gap-1">
+                                    <span className="text-base font-black leading-none text-slate-950">
+                                      {entry.score}
+                                    </span>
+                                    <span className="text-xs font-semibold text-slate-500">
+                                      ({entry.scoreTierS})
+                                    </span>
+                                    {entry.ownership === "owned" && (
+                                      <span className="ml-0.5 text-[11px] font-bold text-blue-600">
+                                        você tem
+                                      </span>
+                                    )}
+                                    {entry.ownership === "evolve" && (
+                                      <span className="ml-0.5 text-[11px] font-bold text-emerald-700">
+                                        só evoluir
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
 
           {tierMode === "carries" && (
             <div className="space-y-4">
@@ -1063,6 +1319,176 @@ export const MetaRankingView: React.FC<Props> = ({
               </div>
             )}
           </div>
+
+          {/* LIVE MARKET LISTINGS ANALYZER (Nota 0-10 + Pechincha/Caro + Radar Modal!) */}
+          <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-950">
+                  <Search className="h-4 w-4 text-blue-600" />
+                  Análise dos Pokémon à Venda no Mercado (Nota 0–10 & Custo-Benefício)
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Abra o Mercado no jogo (ou clique em Cotar acima) — cada Pokémon anunciado ganha Nota 0–10, Radar de IVs e aviso de Pechincha vs Caro.
+                </p>
+              </div>
+            </div>
+
+            {analyzedMarketListings.length > 0 ? (
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {analyzedMarketListings.map(({ listing, mon, score, diffPct, dealTag }) => {
+                  const dealBadge =
+                    dealTag === "pechincha"
+                      ? { txt: `Pechincha ${diffPct}%`, cls: "bg-emerald-100 text-emerald-800" }
+                      : dealTag === "bom"
+                        ? { txt: `Bom preço ${diffPct}%`, cls: "bg-sky-100 text-sky-800" }
+                        : dealTag === "justo"
+                          ? { txt: "Preço justo", cls: "bg-slate-100 text-slate-700" }
+                          : dealTag === "caro"
+                            ? { txt: `Caro +${diffPct}%`, cls: "bg-rose-100 text-rose-700" }
+                            : { txt: "Sem média", cls: "bg-slate-100 text-slate-500" };
+                  return (
+                    <button
+                      key={listing.id}
+                      type="button"
+                      onClick={() =>
+                        setInspectedMarketMon({
+                          mon,
+                          title: `${getSpecies(listing.sp).name} (Anúncio #${listing.id})`,
+                          price: listing.price,
+                          verdictLabel: dealBadge.txt,
+                        })
+                      }
+                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-left transition hover:border-blue-400 hover:bg-blue-50/40"
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <img
+                          src={getSpriteUrl(listing.sp, listing.sh)}
+                          alt={listing.sp}
+                          className="pixel-sprite h-9 w-9 shrink-0 object-contain"
+                        />
+                        <div className="min-w-0">
+                          <div className="flex items-center gap-1 truncate text-xs font-extrabold text-slate-900">
+                            <span className="truncate">{getSpecies(listing.sp).name}</span>
+                            <span className={`rounded px-1 py-0.5 text-[9px] font-black ${TIER_COLORS[listing.tier]}`}>
+                              {listing.tier}
+                            </span>
+                            {listing.sh && <span className="text-amber-500">★</span>}
+                          </div>
+                          <div className="text-[11px] font-bold text-slate-700">
+                            {formatInt(listing.price)} PG · Nv {listing.lv}
+                            {listing.fu > 0 ? ` +${listing.fu}` : ""}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="shrink-0 text-right space-y-1">
+                        <div className="text-xs font-black text-blue-700">
+                          {score.overallInt}/10 <span className="text-[10px] font-semibold text-slate-400">({formatDec(score.overall)})</span>
+                        </div>
+                        <span className={`inline-block rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${dealBadge.cls}`}>
+                          {dealBadge.txt}
+                        </span>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5 text-xs text-slate-600">
+                Abra a janela do <strong>Mercado</strong> dentro do PokéHunt para avaliar automaticamente os anúncios ao vivo — ou teste qualquer Pokémon abaixo antes de comprar:
+              </div>
+            )}
+
+            {/* Quick On-Demand Market Listing Evaluator */}
+            <div className="flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3 text-xs">
+              <span className="font-bold text-slate-600">Avaliar compra rápida:</span>
+              <select
+                value={manualSp}
+                onChange={(e) => setManualSp(e.target.value)}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800"
+              >
+                {DB.species.map((s) => (
+                  <option key={s.id} value={s.id}>
+                    {s.name}
+                  </option>
+                ))}
+              </select>
+              <input
+                type="number"
+                min={1}
+                max={100}
+                value={manualLv}
+                onChange={(e) => setManualLv(Math.min(100, Math.max(1, Number(e.target.value) || 1)))}
+                className="w-16 rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800"
+                title="Nível do Pokémon no anúncio"
+              />
+              <select
+                value={manualTier}
+                onChange={(e) => setManualTier(e.target.value as PokemonTier)}
+                className="rounded-lg border border-slate-300 bg-white px-2 py-1 text-xs font-bold text-slate-800"
+              >
+                {(["S", "A", "B", "C", "D"] as const).map((t) => (
+                  <option key={t} value={t}>
+                    Tier {t}
+                  </option>
+                ))}
+              </select>
+              <button
+                type="button"
+                onClick={() =>
+                  setInspectedMarketMon({
+                    mon: { uid: -1, sp: manualSp, lv: manualLv, tier: manualTier, tr: manualTier },
+                    title: `${getSpecies(manualSp).name} (Simulação de Compra)`,
+                  })
+                }
+                className="rounded-lg bg-blue-600 px-3 py-1 text-xs font-bold text-white hover:bg-blue-700"
+              >
+                Ver Nota 0–10 & Radar
+              </button>
+            </div>
+          </div>
+
+          {/* Market Listing Score & Radar Modal */}
+          {inspectedMarketMon && (
+            <div
+              onClick={() => setInspectedMarketMon(null)}
+              className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+            >
+              <div
+                onClick={(e) => e.stopPropagation()}
+                className="w-full max-w-md space-y-3 rounded-2xl bg-slate-50 p-4 shadow-2xl"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <img
+                      src={getSpriteUrl(inspectedMarketMon.mon.sp, Boolean(inspectedMarketMon.mon.sh))}
+                      alt=""
+                      className="pixel-sprite h-9 w-9 object-contain"
+                    />
+                    <div>
+                      <div className="text-sm font-extrabold text-slate-950">
+                        {inspectedMarketMon.title}
+                      </div>
+                      {inspectedMarketMon.price !== undefined && (
+                        <div className="text-xs font-bold text-emerald-700">
+                          {formatInt(inspectedMarketMon.price)} PG
+                          {inspectedMarketMon.verdictLabel ? ` · ${inspectedMarketMon.verdictLabel}` : ""}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setInspectedMarketMon(null)}
+                    className="rounded-lg p-1 text-slate-500 hover:bg-slate-200"
+                  >
+                    <X className="h-4 w-4" />
+                  </button>
+                </div>
+                <PokemonScoreCard mon={inspectedMarketMon.mon} />
+              </div>
+            </div>
+          )}
         </div>
       )}
 

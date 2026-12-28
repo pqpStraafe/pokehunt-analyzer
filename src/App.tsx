@@ -1363,6 +1363,11 @@ export function App() {
                     setSelectedHuntId(huntId);
                     setTab("hunts");
                   }}
+                  onHuntWithMon={(uid) => {
+                    setPinnedLeadUid(uid);
+                    setSelectedHuntId(null);
+                    setTab("hunts");
+                  }}
                 />
               </Suspense>
             )}

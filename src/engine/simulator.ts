@@ -139,11 +139,12 @@ function calcExactWildHp(spId: string, wildLv: number, huntCalcLv: number): numb
   return Math.max(20, Math.round(baseHp * interpCurve(WILD_HP_CURVE, huntCalcLv)));
 }
 
-// Smooth probabilistic overkill efficiency (models [0.7, 1.0] dmg roll + crits; never hits zero derivative!)
+// Smooth cubic overkill efficiency matching PokéHunt's [0.7, 1.0] damage roll:
+// stays ~95% linear below 0.75× wildHp (so +15% mono-type dmg is NOT artificially crushed!) and smoothly caps at 1× wildHp.
 function applyOverkill(dmg: number, wildHp: number): number {
   if (wildHp <= 0) return dmg;
   const r = dmg / wildHp;
-  return dmg / Math.sqrt(1 + r * r);
+  return dmg / Math.cbrt(1 + r * r * r);
 }
 
 // 15-species balanced Kanto reference roster for apples-to-apples Xo baselineDps
@@ -360,15 +361,14 @@ export function simulateTeamOnHunt(
   };
 
   // Wild Pokémon in PokéHunt (`mg()`) have ZERO defense mitigation!
-  const effectDmgFactor = 1 + synergy.totalEffectBonus * 0.3;
+  // `efeito` only boosts secondary status proc chance (minor impact on fast kills vs direct dmg/crit)
+  const effectDmgFactor = 1 + synergy.totalEffectBonus * 0.06;
   const globalDmgMult =
     (1 + synergy.totalDamageBonus + tree.dano) * effectDmgFactor * levelOffenseMult;
 
   const moves = getPokemonMoves(lead);
-  const intervalMs = Math.max(
-    850,
-    Math.round(calcAttackIntervalMs(lead) / (1 + synergy.totalSpeedBonus))
-  );
+  // Exact PokéHunt rule (verified in chunk-2J7QOYK4.js): `veloz` ONLY increases trainer walking speed, NEVER attack speed!
+  const intervalMs = Math.max(850, calcAttackIntervalMs(lead));
 
   const evaluatedMoves = moves.map((move) => {
     const typeBonus = synergy.typeMoveBonuses[move.type] ?? 0;
@@ -450,9 +450,10 @@ export function simulateTeamOnHunt(
   const netDrainDps = Math.max(0, incomingDps - sustainDps);
   const survivalSec = netDrainDps > 0.1 ? leadHp / netDrainDps : 9999;
 
-  // Anchor kill speed to PokéHunt's official Xo server benchmark (higher ceiling 3.8x so endgame S+Fusions never plateau!)
+  // Anchor kill speed to PokéHunt's official Xo server benchmark
+  // Exact PokéHunt `veloz` passive: "your trainer walks {n}% faster" -> applies 100% to walkSecPerKill!
   const ghostWalkBoost = synergy.leadPassive?.k === "fantasma" ? 0.08 : 0; // Gengar hits through walls -> less pathing!
-  const walkSpeedBonus = synergy.totalSpeedBonus * 0.65 + ghostWalkBoost;
+  const walkSpeedBonus = synergy.totalSpeedBonus + ghostWalkBoost;
   let walkSecPerKill: number;
   let fightSecPerKill: number;
 
@@ -703,7 +704,7 @@ function pruneBenchPool(
     return score;
   };
 
-  // 1. Lead's own types & hunt counter types FIRST (enables 2x/4x/6x super-effective move synergy!)
+  // 1. Lead's own types & hunt counter types FIRST (keep up to 5 bench mons of lead types so 6× Mono-Type +15% dmg is ALWAYS reachable!)
   const leadTypes = getSpecies(lead.sp).types;
   const priorityTypes = Array.from(new Set([...leadTypes, ...huntWeakTypes.slice(0, 3)]));
   for (const t of priorityTypes) {
@@ -714,9 +715,8 @@ function pruneBenchPool(
           passivePriority(b) - passivePriority(a) ||
           benchQualityTieBreaker(b, trainerLevel) - benchQualityTieBreaker(a, trainerLevel)
       );
-    add(sameType[0]);
-    add(sameType[1]);
-    if (leadTypes.includes(t)) add(sameType[2]);
+    const keepCount = leadTypes.includes(t) ? 5 : 4;
+    for (const m of sameType.slice(0, keepCount)) add(m);
   }
 
   // 2. ALL unique XP passive holders + up to 5 Psychic types (allows 6x Psychic!)
@@ -761,7 +761,7 @@ function pruneBenchPool(
     if (["ghost", "flying"].includes(t)) add(matches[2]);
   }
 
-  return [...picked.values()].slice(0, 30);
+  return [...picked.values()].slice(0, 36);
 }
 
 // Fast bench optimizer with ALL 6 Gen-1 combo seeds + XP Stack seed + 1-swap refinement!
@@ -785,25 +785,38 @@ export function optimizeBenchForHunt(
   const comboSeeds: PokeMon[][] = [[]];
   const gen1Pool = pool.filter((m) => getSpecies(m.sp).dex <= 151 && m.sp !== lead.sp);
 
-  // Seed 0: Super-Effective Type Synergy matching the hunt's weaknesses & lead's 2x move types!
-  // (2 / 4 / 6 Pokémon of the super-effective type grant +5% / +10% / +15% move damage + type perk!)
+  // Seed 0: Mono-Type & Super-Effective Type Synergy (2× / 4× / 6× = +5% / +10% / +15% move dmg + Tier 1/2/3 type perk!)
+  // ALWAYS seeds lead's own types (even on neutral hunts!) AND hunt counter types so 6× Mono-Type (e.g. 6× Electric = +15% dmg + 6% crit) competes head-to-head!
   const superEffTypes = wild.weakTypes.filter(
     (t) => leadTypes.has(t) || getPokemonMoves(lead).some((mv) => mv.type === t)
   );
-  for (const seType of superEffTypes.slice(0, 2)) {
-    const seMatches = pool
-      .filter((m) => getSpecies(m.sp).types.includes(seType))
-      .sort(
-        (a, b) =>
-          benchQualityTieBreaker(b, player.trainerLevel) - benchQualityTieBreaker(a, player.trainerLevel)
-      );
-    const needFor2 = Math.max(0, 2 - (leadTypes.has(seType) ? 1 : 0));
-    const needFor4 = Math.max(0, 4 - (leadTypes.has(seType) ? 1 : 0));
-    if (needFor2 > 0 && seMatches.length >= needFor2) {
-      comboSeeds.push(seMatches.slice(0, needFor2));
-    }
-    if (needFor4 > 0 && seMatches.length >= needFor4 && needFor4 <= 5) {
-      comboSeeds.push(seMatches.slice(0, needFor4));
+  const monoCandidateTypes = Array.from(new Set([...superEffTypes, ...leadSp.types])).slice(0, 3);
+  for (const mType of monoCandidateTypes) {
+    const typeMatches = pool
+      .filter((m) => getSpecies(m.sp).types.includes(mType))
+      .sort((a, b) => {
+        const pa = getSpecies(a.sp).passive;
+        const pb = getSpecies(b.sp).passive;
+        const sa =
+          pa && ["xp", "forca", "critico", "veloz"].includes(pa.k)
+            ? pa.v * (pa.k === "xp" ? 2.5 : 1.2)
+            : 0;
+        const sb =
+          pb && ["xp", "forca", "critico", "veloz"].includes(pb.k)
+            ? pb.v * (pb.k === "xp" ? 2.5 : 1.2)
+            : 0;
+        return (
+          sb - sa ||
+          benchQualityTieBreaker(b, player.trainerLevel) -
+            benchQualityTieBreaker(a, player.trainerLevel)
+        );
+      });
+    const hasLead = leadTypes.has(mType) ? 1 : 0;
+    for (const targetCount of [2, 4, 6]) {
+      const need = Math.max(0, targetCount - hasLead);
+      if (need > 0 && need <= 5 && typeMatches.length >= need) {
+        comboSeeds.push(typeMatches.slice(0, need));
+      }
     }
   }
 

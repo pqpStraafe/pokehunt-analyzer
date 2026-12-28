@@ -38,6 +38,7 @@ export interface CompactMarketListing {
   sp: string;
   lv: number;
   tier: PokemonTier;
+  iv?: number[];
   ivSum?: number;
   sh: boolean;
   fu: number;

@@ -3,10 +3,10 @@
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
   "minBridgeVersion": "3.2.0",
   "changelog": [
-    "Novo seletor 'Em campo' (Pokémon Fixo): escolha qualquer Pokémon do Time ou PC (ex.: Gyarados, Hitmonlee) ou clique em 'Testar meu titular' para ver a melhor caçada e o melhor banco só pra ele",
-    "Botão 'Caçar com <Pokémon>' direto na aba Pokémon para abrir instantaneamente a melhor rota e time de apoio para aquele Pokémon",
-    "Proteção total anti-duplicata (máx. 1 espécie no time), checagem exata de Pedras/Magic Token e abort automático se fusão falhar",
-    "Auditor de Pokébolas & Lucro em 1 clique com trava absoluta de Master Ball (só Shiny / Tier S) e confirmação de 2 cliques",
-    "Zero lag em combate (simPlayer), Cockpit Dock 560px com Alt+A, Caçada Offline 1-clique e atualização in-place instantânea no Tampermonkey"
+    "Matemática de Sinergia corrigida: veloz só acelera caminhada (nunca velocidade de ataque), suporte total a times mono-tipo 6× (+15% dano do tipo + perk Tier 3) e erro médio de calibração reduzido para 3,52%",
+    "Nota 0–10 de cada Pokémon com Gráfico Radar Hexagonal (IVs deste / Status da espécie, destacando em azul o que os golpes usam) no Roster e no Mercado",
+    "Tier List por Nível (4 tiers, nota base 100 + nota Tier S entre parênteses + tags 'você tem' e 'só evoluir') totalmente grátis",
+    "Simulador real de 300 lutas para todos os 8 Ginásios, 15 Desafiantes e Liga Kanto (Elite Four + Blue) com % exata de vitória e ordem ideal ('Leve nesta ordem')",
+    "Análise dos Pokémon do Mercado (Nota 0–10, Pechincha/Caro e Radar ao vivo) + seletor 'Em campo' (Pokémon Fixo)"
   ]
 }
