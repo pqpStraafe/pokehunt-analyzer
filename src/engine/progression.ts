@@ -1,3 +1,5 @@
+import { BESTIARY_HUNT_RITMO, BESTIARY_HUNT_RITMO_NEW } from "../data/bestiaryTables";
+import { getCompiledHunt } from "./huntdexCore";
 import {
   DB,
   TREE_NODE_MAP,
@@ -8,13 +10,18 @@ import {
   calcPokehuntForce,
   calcTrainerTreeBonuses,
   calcXpLevelMult,
+  getRequiredBadgeForHunt,
   getSpecies,
   rawTypeEffectiveness,
   tierOf,
 } from "./pokehuntMath";
 import type {
+  BallId,
+  BestiaryHuntPlan,
+  BestiarySpeciesRate,
   EqRule,
   HuntAnalysis,
+  HuntData,
   PlayerState,
   PokeMon,
   PokemonTier,
@@ -459,6 +466,268 @@ export function evaluateBestiary(player: PlayerState) {
     readyCount: opportunities.filter((o) => o.readyToClaim).length,
     opportunities: opportunities.slice(0, 8),
     cheapArbitrage,
+  };
+}
+
+// =========================================================================
+// 3B. EXACT V0.56/V0.57 BESTIARY PLANNER (`criarBestiario` from HuntDex)
+// =========================================================================
+const BESTIARY_PRIMEIRO = 250;
+const BESTIARY_MAX_RANK = 40;
+const BESTIARY_SHINY_BASE = 10 / 3 / (355 * 24); // 1 in 2,556
+const BESTIARY_BALL_RATE: Record<BallId, number> = {
+  free: 0.2,
+  poke: 0.4,
+  great: 0.5,
+  ultra: 0.6,
+  master: 1.0,
+};
+
+export function bestiaryExpectedHuntKph(hunt: HuntData): number {
+  const exact = BESTIARY_HUNT_RITMO[hunt.id] ?? BESTIARY_HUNT_RITMO_NEW[hunt.id];
+  if (exact) return exact[1];
+  const vals = Object.values(BESTIARY_HUNT_RITMO);
+  const dist = (x: [number, number]) => Math.abs(x[0] - hunt.calcLv);
+  const minDist = Math.min(...vals.map(dist));
+  const near = vals
+    .filter((x) => dist(x) <= Math.max(5, minDist))
+    .map((x) => x[1])
+    .sort((a, b) => a - b);
+  const mid = near.length >> 1;
+  return near.length % 2 ? near[mid] : (near[mid - 1] + near[mid]) / 2;
+}
+
+export function bestiaryStunChance(hunt: HuntData): number {
+  // Exact PokéHunt stun calibration: ~1 Tier S per 168h at 75% ball catch rate
+  return Math.min(1, 4096 / 168 / (bestiaryExpectedHuntKph(hunt) * 0.75));
+}
+
+function bestiaryRankForCatches(n: number): number {
+  let r = 0;
+  while (r < BESTIARY_MAX_RANK && n >= bestiaryCumulative(r + 1)) r++;
+  return r;
+}
+
+function bestiaryRankAdvance(fromN: number, toN: number): { rare: number; stun: number } {
+  const out = { rare: 0, stun: 0 };
+  for (let k = bestiaryRankForCatches(fromN) + 1; k <= BESTIARY_MAX_RANK; k++) {
+    const start = Math.max(fromN, bestiaryCumulative(k - 1));
+    const end = Math.min(toN, bestiaryCumulative(k));
+    if (end <= start) break;
+    const size = BESTIARY_PRIMEIRO * 2 ** (k - 1);
+    const frac = (end - start) / size;
+    if (k % 4 === 0) out.stun += frac;
+    else out.rare += frac;
+  }
+  return out;
+}
+
+export interface BestiaryPlannerSummary {
+  totalClaimedRanks: number;
+  rareBonusPct: number;
+  stunBonusPct: number;
+  readyQueue: {
+    sp: string;
+    name: string;
+    rank: number;
+    costGold: number;
+    gives: "raro" | "tonto";
+    cumulativeGold: number;
+  }[];
+  totalReadyGold: number;
+  bestBalancedHunt: BestiaryHuntPlan | null;
+  topHuntsByRanks: BestiaryHuntPlan[];
+  almostThere: {
+    sp: string;
+    name: string;
+    catches: number;
+    remaining: number;
+    nextRank: number;
+    gives: "raro" | "tonto";
+    costGold: number;
+    bestHuntName: string | null;
+    bestHuntId: string | null;
+    hoursAtBestHunt: number | null;
+  }[];
+}
+
+export function evaluateBestiaryPlanner(
+  player: PlayerState,
+  analyses: HuntAnalysis[],
+  ballId: BallId = "poke",
+  hours = 24
+): BestiaryPlannerSummary {
+  const catchRate = BESTIARY_BALL_RATE[ballId] ?? 0.4;
+  let rareRanks = 0;
+  let stunRanks = 0;
+
+  const readyItems: { sp: string; name: string; rank: number; costGold: number; gives: "raro" | "tonto" }[] = [];
+  const nearItems: {
+    sp: string;
+    name: string;
+    catches: number;
+    remaining: number;
+    nextRank: number;
+    gives: "raro" | "tonto";
+    costGold: number;
+  }[] = [];
+
+  for (const sp of DB.species) {
+    const catches = Math.max(0, Math.floor(player.bestiary[sp.id] ?? 0));
+    const reached = bestiaryRankForCatches(catches);
+    const claimed = Math.min(reached, Math.max(0, Math.floor(player.bestiaryClaimed[sp.id] ?? 0)));
+    const st = Math.floor(claimed / 4);
+    stunRanks += st;
+    rareRanks += claimed - st;
+
+    for (let r = claimed + 1; r <= reached; r++) {
+      readyItems.push({
+        sp: sp.id,
+        name: sp.name,
+        rank: r,
+        costGold: bestiaryClaimCost(sp.id, r),
+        gives: r % 4 === 0 ? "tonto" : "raro",
+      });
+    }
+    if (reached < BESTIARY_MAX_RANK && catches > 0) {
+      const nextR = reached + 1;
+      const rem = bestiaryCumulative(nextR) - catches;
+      nearItems.push({
+        sp: sp.id,
+        name: sp.name,
+        catches,
+        remaining: rem,
+        nextRank: nextR,
+        gives: nextR % 4 === 0 ? "tonto" : "raro",
+        costGold: bestiaryClaimCost(sp.id, nextR),
+      });
+    }
+  }
+
+  readyItems.sort((a, b) => a.costGold - b.costGold || a.rank - b.rank);
+  let runningGold = 0;
+  const readyQueue = readyItems.map((it) => {
+    runningGold += it.costGold;
+    return { ...it, cumulativeGold: runningGold };
+  });
+
+  const rareFrac = rareRanks * 0.01;
+  const stunFrac = stunRanks * 0.01;
+  const analysisByHunt = new Map(analyses.map((a) => [a.hunt.id, a]));
+
+  const huntPlans: BestiaryHuntPlan[] = [];
+  const bestHuntForSpecies = new Map<string, { huntId: string; huntName: string; rate: number }>();
+
+  for (const h of DB.hunts) {
+    const locked = getRequiredBadgeForHunt(h.listLv, player.badgeIds, player.badges, player.source === "live");
+    if (locked !== null) continue;
+    const ha = analysisByHunt.get(h.id);
+    if (!ha && h.calcLv > player.trainerLevel + 5) continue;
+
+    const kph = ha?.killsPerHour ?? bestiaryExpectedHuntKph(h);
+    if (!(kph > 0)) continue;
+
+    const shinyProb = Math.min(1, BESTIARY_SHINY_BASE * (1 + rareFrac));
+    const stunBase = bestiaryStunChance(h);
+    const stunProb = Math.min(1, stunBase * (1 + stunFrac));
+    const ballsPerHour = kph * (shinyProb + (1 - shinyProb) * stunProb);
+    const catchesPerHour = ballsPerHour * catchRate;
+
+    const tierAProb = h.calcLv >= 26 ? Math.min(1, (1 / 256) * (1 + rareFrac)) : 0;
+    const tierSProb = h.calcLv >= 41 ? Math.min(1, (1 / 4096) * (1 + rareFrac)) : 0;
+
+    const ch = getCompiledHunt(h);
+    let rareDay = 0;
+    let stunDay = 0;
+    const speciesRates: BestiarySpeciesRate[] = [];
+
+    for (const a of ch.alvos) {
+      const spObj = getSpecies(a.sp);
+      const catches = Math.max(0, Math.floor(player.bestiary[a.sp] ?? 0));
+      const reached = bestiaryRankForCatches(catches);
+      const claimed = Math.min(reached, Math.max(0, Math.floor(player.bestiaryClaimed[a.sp] ?? 0)));
+      const nextR = Math.min(BESTIARY_MAX_RANK, reached + 1);
+      const rem = reached < BESTIARY_MAX_RANK ? bestiaryCumulative(nextR) - catches : 0;
+      const rate = spObj.isLegendary ? 0 : catchesPerHour * a.p;
+      const adv = bestiaryRankAdvance(catches, catches + rate * hours);
+      rareDay += adv.rare;
+      stunDay += adv.stun;
+
+      if (rate > 0) {
+        const prevBest = bestHuntForSpecies.get(a.sp);
+        if (!prevBest || rate > prevBest.rate) {
+          bestHuntForSpecies.set(a.sp, { huntId: h.id, huntName: h.name, rate });
+        }
+      }
+
+      speciesRates.push({
+        sp: a.sp,
+        name: spObj.name,
+        rank: reached,
+        claimedRank: claimed,
+        readyRanks: Math.max(0, reached - claimed),
+        catches,
+        remainingForNext: rem,
+        nextGives: nextR % 4 === 0 ? "tonto" : "raro",
+        sharePct: Math.round(a.p * 100),
+        catchesPerHour: Math.round(rate * 10) / 10,
+        hoursToNextRank: rate > 0 ? Math.round((rem / rate) * 10) / 10 : 9999,
+      });
+    }
+
+    speciesRates.sort((a, b) => a.hoursToNextRank - b.hoursToNextRank);
+    huntPlans.push({
+      hunt: h,
+      killsPerHour: Math.round(kph),
+      catchesPerHour: Math.round(catchesPerHour * 10) / 10,
+      stunPct: Math.round(stunProb * 10000) / 100,
+      ballsPerHour: Math.round(ballsPerHour * 10) / 10,
+      ranksPerDay: Math.round((rareDay + stunDay) * 100) / 100,
+      rareRanksPerDay: Math.round(rareDay * 100) / 100,
+      stunRanksPerDay: Math.round(stunDay * 100) / 100,
+      tierAPerHour: Math.round(ballsPerHour * tierAProb * 1000) / 1000,
+      tierSPerHour: Math.round(ballsPerHour * tierSProb * 10000) / 10000,
+      shinyPerHour: Math.round(kph * shinyProb * 1000) / 1000,
+      trainerXpPerHour: ha?.trainerXpPerHour ?? 0,
+      fastestSpecies: speciesRates[0] ?? null,
+      species: speciesRates,
+    });
+  }
+
+  huntPlans.sort(
+    (a, b) =>
+      b.ranksPerDay - a.ranksPerDay ||
+      (a.fastestSpecies?.hoursToNextRank ?? 9999) - (b.fastestSpecies?.hoursToNextRank ?? 9999)
+  );
+
+  const topXp = Math.max(0, ...huntPlans.map((x) => x.trainerXpPerHour));
+  const bestBalancedHunt =
+    topXp > 0
+      ? huntPlans
+          .filter((x) => x.trainerXpPerHour >= topXp * 0.97)
+          .reduce<BestiaryHuntPlan | null>((best, x) => (!best || x.ranksPerDay > best.ranksPerDay ? x : best), null)
+      : huntPlans[0] ?? null;
+
+  nearItems.sort((a, b) => a.remaining - b.remaining);
+  const almostThere = nearItems.slice(0, 14).map((it) => {
+    const spot = bestHuntForSpecies.get(it.sp);
+    return {
+      ...it,
+      bestHuntName: spot?.huntName ?? null,
+      bestHuntId: spot?.huntId ?? null,
+      hoursAtBestHunt: spot && spot.rate > 0 ? Math.round((it.remaining / spot.rate) * 10) / 10 : null,
+    };
+  });
+
+  return {
+    totalClaimedRanks: rareRanks + stunRanks,
+    rareBonusPct: rareRanks,
+    stunBonusPct: stunRanks,
+    readyQueue,
+    totalReadyGold: runningGold,
+    bestBalancedHunt,
+    topHuntsByRanks: huntPlans.slice(0, 15),
+    almostThere,
   };
 }
 

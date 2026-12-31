@@ -1,4 +1,5 @@
 import rawDb from "../data/pokehunt-db.json";
+import { BESTIARY_SPECIES_LEVEL } from "../data/bestiaryTables";
 import type {
   ComboActive,
   ComboDef,
@@ -292,9 +293,20 @@ export function effectiveIvPercent(mon: PokeMon): { pct: number; verdict: "elite
   return { pct, verdict };
 }
 
+const IV_TYPICAL_BY_TIER: Record<PokemonTier, number> = {
+  D: 13.6,
+  C: 19,
+  B: 22.5,
+  A: 26,
+  S: 28.5,
+};
+
 export function ivStatBonus(mon: PokeMon | undefined, idx: number): number {
-  if (!mon?.iv || mon.iv[idx] === undefined) return 0;
-  return (mon.iv[idx] - 15) / 2;
+  if (!mon) return 0;
+  if (mon.iv && mon.iv[idx] !== undefined) return (mon.iv[idx] - 15) / 2;
+  if (!mon.tr && !mon.tier) return 0;
+  const typ = IV_TYPICAL_BY_TIER[tierOf(mon)] ?? 15;
+  return (typ - 15) / 2;
 }
 
 export function maxFusionOf(_mon?: PokeMon): number {
@@ -309,7 +321,7 @@ export function effectiveLevel(lv: number): number {
 export function combinedMultiplier(mon: PokeMon): number {
   const t = tierOf(mon);
   const tierVal = DB.constants.tierBonus[t] ?? 0;
-  const skinVal = mon.ms ? DB.constants.skinBonus : 0;
+  const skinVal = mon.ms || mon.sk ? DB.constants.skinBonus : 0;
   const shinyMult = mon.sh ? DB.constants.shinyMult : 1;
   const fu = Math.max(0, Math.min(10, mon.fu ?? 0));
   const fusionMult = 1 + DB.constants.fusionStep * fu;
@@ -441,13 +453,21 @@ export function calcWildAttackIntervalMs(spe: number): number {
   return Math.round(Math.max(1200, Math.min(2400, 2700 - spe * 10)));
 }
 
-export function calcDefMitigation(mon: PokeMon, trainerLevel?: number): number {
+export function calcDefMitigation(
+  mon: PokeMon,
+  trainerLevel?: number,
+  side?: "physical" | "special"
+): number {
   const sp = getSpecies(mon.sp);
-  const avgDef =
-    (sp.def + sp.spd) / 2 +
-    (mon.rf ?? 0) * 3 +
-    (ivStatBonus(mon, 2) + ivStatBonus(mon, 4)) / 2;
-  const r = avgDef * (effectiveLevel(effectiveLevelOf(mon, trainerLevel)) / 50) * combinedMultiplier(mon);
+  const baseDef =
+    side === "physical"
+      ? sp.def + (mon.rf ?? 0) * 3 + ivStatBonus(mon, 2)
+      : side === "special"
+        ? sp.spd + (mon.rf ?? 0) * 3 + ivStatBonus(mon, 4)
+        : (sp.def + sp.spd) / 2 +
+          (mon.rf ?? 0) * 3 +
+          (ivStatBonus(mon, 2) + ivStatBonus(mon, 4)) / 2;
+  const r = baseDef * (effectiveLevel(effectiveLevelOf(mon, trainerLevel)) / 50) * combinedMultiplier(mon);
   return Math.min(0.6, r / (r + 100));
 }
 
@@ -480,16 +500,12 @@ export function targetPowerScale(targets: number): number {
   return Math.round(Math.pow(3, o) * 20) / 20;
 }
 
-// Exact Ro(move) from chunk-PUQMWZ7K.js:
-// High-crit moves are pre-normalized by (1 + baseCrit*0.5)/(1 + highCrit*0.5) = 1.0625/1.125 so when 25% crit applies, DPS matches!
+// Exact V0.57 Ro(move): high-crit moves (25% vs 12.5% base, 2.0x crit multiplier in hunts) normalize by 1.125 / 1.25 = 0.90!
 export function moveEffectivePower(move: MoveData): number {
   if (move.id === "tackle") return move.power;
   const base = (76 + 0.3 * move.power) * 0.511 * targetPowerScale(move.targets);
   if (move.highCrit) {
-    return (
-      (base * (1 + DB.constants.baseCrit * (DB.constants.critMult - 1))) /
-      (1 + DB.constants.highCrit * (DB.constants.critMult - 1))
-    );
+    return (base * 1.125) / 1.25;
   }
   return base;
 }
@@ -515,33 +531,42 @@ export function calcMoveDamage(
   );
 }
 
-export function getPokemonMoves(mon: PokeMon): MoveData[] {
+export function getPokemonMoves(mon: PokeMon, forBattle = false): MoveData[] {
   const sp = getSpecies(mon.sp);
-  const ids = new Set<string>();
+  const ids: string[] = [];
+  const addId = (id: string) => {
+    if (!DB.moves[id]) return;
+    if (forBattle && EXCLUDED_COMBAT_MOVES.has(id)) return;
+    if (!ids.includes(id)) ids.push(id);
+  };
+
   if (mon.gb && mon.gb.length > 0) {
-    for (const id of mon.gb) if (DB.moves[id] && !EXCLUDED_COMBAT_MOVES.has(id)) ids.add(id);
-  } else if (sp.learnset) {
-    const eligible = sp.learnset
-      .filter(([lv, id]) => lv <= mon.lv && DB.moves[id] && !EXCLUDED_COMBAT_MOVES.has(id))
-      .map(([, id]) => DB.moves[id]);
-    const unique = new Map<string, MoveData>();
-    for (const m of eligible) unique.set(m.id, m);
-    const ranked = [...unique.values()].sort((a, b) => {
-      const aStab = sp.types.includes(a.type) ? 1.5 : 1;
-      const bStab = sp.types.includes(b.type) ? 1.5 : 1;
-      return moveEffectivePower(b) * bStab - moveEffectivePower(a) * aStab;
-    });
-    for (const m of ranked.slice(0, 5)) ids.add(m.id);
+    for (const id of mon.gb) addId(id);
+  } else {
+    const srcLearnset = sp.huntLearnset ?? sp.learnset ?? [];
+    const sorted = [...srcLearnset].sort((a, b) => a[0] - b[0]);
+    for (const [lv, id] of sorted) {
+      if (lv <= mon.lv && id !== "tackle") {
+        addId(id);
+        if (ids.length >= 5) break;
+      }
+    }
   }
   if (mon.gk) {
-    for (const id of mon.gk) if (DB.moves[id] && !EXCLUDED_COMBAT_MOVES.has(id)) ids.add(id);
+    for (const id of mon.gk) addId(id);
   }
-  if (DB.moves["tackle"]) ids.add("tackle");
+  if (DB.moves["tackle"] && !ids.includes("tackle")) {
+    ids.unshift("tackle");
+  }
 
-  const list = [...ids].map((id) => DB.moves[id]).filter(Boolean);
+  const list = ids.map((id) => DB.moves[id]).filter(Boolean);
   if (mon.og && mon.og.length > 0) {
     const orderMap = new Map(mon.og.map((id, i) => [id, i]));
-    list.sort((a, b) => (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99));
+    list.sort((a, b) => {
+      if (a.id === "tackle") return 1;
+      if (b.id === "tackle") return -1;
+      return (orderMap.get(a.id) ?? 99) - (orderMap.get(b.id) ?? 99);
+    });
   }
   return list;
 }
@@ -781,9 +806,9 @@ export function bestiaryCumulative(rank: number): number {
   return rank <= 0 ? 0 : 250 * (Math.pow(2, rank) - 1);
 }
 
-// Exact Bestiary Gold claim cost for rank r (yl() from chunk-core.js)
+// Exact Bestiary Gold claim cost for rank r (V0.56/V0.57 NIVEL table)
 export function bestiaryClaimCost(speciesId: string, rank: number): number {
-  const w = DB.bestiaryTargets[speciesId] ?? 30;
+  const w = BESTIARY_SPECIES_LEVEL[speciesId] ?? DB.bestiaryTargets[speciesId] ?? 30;
   const base = Math.max(2500, Math.round((40 * w * w + 750 * w) / 100) * 100);
   return base * Math.pow(2, Math.max(0, rank - 1));
 }

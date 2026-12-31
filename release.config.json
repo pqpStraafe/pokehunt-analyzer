@@ -3,9 +3,9 @@
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
   "minBridgeVersion": "3.5.0",
   "changelog": [
-    "Sincronizado 100% com a atualização oficial PokéHunt V0.57 (29/12/2026): 233/239 caçadas atualizadas, 60 espécies rebalanceadas (Blastoise SpA 180, Charizard 146/155, Venusaur 151, Raichu 150, Alakazam 158...), 5 passivas atualizadas (incl. Ouro no Meowth/Persian e Dreno no Parasect), nova velocidade de ataque (2,3 s − 5 ms × Vel) e fusão até +10 em todos os Tiers!",
-    "Novo Motor Físico Golpe-a-Golpe V0.57 (conferido em 36 sessões reais com erro médio ponderado de 3,89%): dano com vantagem de nível (+7%/nv até +10 lv), estabilidade 100%/97% contra ilusão de 1-shot, 1º AoE espalhado, Alfas (1/22), Chefes (1/300), volta de 60 s e o DEGRAU DE VELOCIDADE (+21% caminhada se < 3% velocidade — otimizador agora destrava o passo rápido automaticamente com 1 Arcanine/Dodrio/Pidgeot/Dugtrio ou 2 Voador/Normal!)",
-    "Calibração Física por Mapa + botão 'Acertar com o jogo': uma sessão de ~10 min ensina o caminho exato do mapa e passa a valer para QUALQUER outro time testado ali (erro cai de ~19% pra ~6%!), tudo 100% local no navegador",
-    "Previsão 'Até quando ficar' re-simulada 15 níveis à frente (evoluindo só por nível + margem de 5%), ETA com ritmo real dos últimos 15 min, XP raw puro e novas abas 'Espécies (V0.57)' e 'Cálculo' (De onde saem os números) — 100% grátis e 100% somente leitura!"
+    "Motor v4.0.0 — Paridade Matemática V0.57: simulação determinística de 480 bandos golpe-a-golpe, sigmoide exata de volta vazia (60–73 s), degrau de velocidade quantizado de 50 ms, defesa Física vs Especial separada, otimizador automático da ordem dos golpes (incl. 'só quando sobrar 1 selvagem') e busca global multi-semente + 8 passadas no banco!",
+    "Dados Oficiais V0.57 + 23 Mapas Reais Medidos: spawns verificados em todas as 239 caçadas (incluindo proporções exatas e raros 0,25×), 15 mapas medidos diretamente em jogo + 8 mapas endgame calibrados com 34h+ de sessões reais (Sevault Canyon Entrance, Mt. Moon B2F Fundo, Berry Forest, Drefia, etc.)!",
+    "Reforços & Próximo Ponto da Árvore na aba Caçar: mostra em milissegundos as 5 melhores capturas/evoluções (+% XP/h e onde pegar!) e o ganho marginal exato de cada nó da Árvore na sua caçada atual!",
+    "Novas ferramentas 100% Grátis: Rotas de Progressão (Nv → Nv até o 100 com 'Já tem / Só evoluir / Falta pegar', ganho de preparação e diferença de Tier B/A/S), Tier List No Banco por Valor de Shapley, Nota 0–10 em 4 pilares exatos e Planejador de Bestiário V0.57 (melhor caçada sem largar XP, tonto %, Tier A/S/Shiny por hora, fila em PokeGold e 'Quase lá') — 100% somente leitura!"
   ]
 }

@@ -43,7 +43,11 @@ import {
   getSpriteUrl,
   tierOf,
 } from "../engine/pokehuntMath";
-import { computeLevelTierList, scorePokemon0to10 } from "../engine/pokemonScore";
+import {
+  computeLevelTierList,
+  computeShapleyBenchTierList,
+  scorePokemon0to10,
+} from "../engine/pokemonScore";
 import type { PlayerState, PokemonTier, PokeMon } from "../engine/types";
 import { TIER_COLORS, formatDec, formatInt, formatXpCompact, getTypeTheme } from "../utils/format";
 import { PokemonScoreCard } from "./PokemonScoreCard";
@@ -183,6 +187,7 @@ export const MetaRankingView: React.FC<Props> = ({
   const [sub, setSub] = useState<SubTab>("tierlist");
   const [placarCat, setPlacarCat] = useState<PlacarCategory>("time");
   const [tierMode, setTierMode] = useState<TierSubMode>("byLevel");
+  const [tierRole, setTierRole] = useState<"field" | "bench">("field");
   const [tierLevelOverride, setTierLevelOverride] = useState<number | null>(null);
   const [tierOwnedOnly, setTierOwnedOnly] = useState(false);
   const [marketSort, setMarketSort] = useState<MarketSortMode>("nota");
@@ -237,8 +242,16 @@ export const MetaRankingView: React.FC<Props> = ({
 
   const effectiveTierLv = Math.min(100, Math.max(5, tierLevelOverride ?? player.trainerLevel));
   const levelTierList = useMemo(
-    () => computeLevelTierList(player, effectiveTierLv),
-    [player, effectiveTierLv]
+    () => (sub === "tierlist" && tierMode === "byLevel" && tierRole === "field" ? computeLevelTierList(player, effectiveTierLv) : null),
+    [sub, tierMode, tierRole, player, effectiveTierLv]
+  );
+
+  const shapleyBenchList = useMemo(
+    () =>
+      sub === "tierlist" && tierMode === "byLevel" && tierRole === "bench"
+        ? computeShapleyBenchTierList(player, effectiveTierLv)
+        : null,
+    [sub, tierMode, tierRole, player, effectiveTierLv]
   );
 
   // Live Market Listings Evaluator (multi-page accumulator + sort pills + comparison vs your best copy!)
@@ -725,11 +738,43 @@ export const MetaRankingView: React.FC<Props> = ({
             <div className="space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
                 <div>
-                  <h3 className="text-sm font-extrabold text-slate-950">
-                    Veja quem rende mais no Nível {effectiveTierLv}
-                  </h3>
-                  <p className="mt-0.5 text-xs text-slate-500">
-                    A tier list põe as espécies em 4 tiers. O <strong>número grande</strong> é a nota no seu nível (base 100). Entre parênteses <strong>(ex.: 106)</strong>, a nota se ele fosse <strong>Tier S</strong> no jogo.
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className="text-sm font-extrabold text-slate-950">
+                      {tierRole === "field"
+                        ? `Em Campo · Quem rende mais no Nível ${effectiveTierLv}`
+                        : `No Banco (Valor de Shapley) · Nível ${effectiveTierLv}`}
+                    </h3>
+                    <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-[11px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setTierRole("field")}
+                        className={`rounded-md px-2.5 py-0.5 transition ${
+                          tierRole === "field" ? "bg-white text-slate-950 shadow-2xs" : "text-slate-600"
+                        }`}
+                      >
+                        Em Campo
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setTierRole("bench")}
+                        className={`rounded-md px-2.5 py-0.5 transition ${
+                          tierRole === "bench" ? "bg-white text-slate-950 shadow-2xs" : "text-slate-600"
+                        }`}
+                      >
+                        No Banco (Shapley)
+                      </button>
+                    </div>
+                  </div>
+                  <p className="mt-1 text-xs text-slate-500">
+                    {tierRole === "field" ? (
+                      <>
+                        O <strong>número grande</strong> é a nota no seu nível (base 100). Entre parênteses <strong>(ex.: 106)</strong>, a nota se ele fosse <strong>Tier S</strong>.
+                      </>
+                    ) : (
+                      <>
+                        <strong>Valor de Shapley exato:</strong> mede a contribuição marginal real de cada Pokémon no banco em todas as ordens de entrada (resolvendo teto de passivas e combos!).
+                      </>
+                    )}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2.5">
@@ -765,6 +810,7 @@ export const MetaRankingView: React.FC<Props> = ({
                 </div>
               </div>
 
+              {tierRole === "field" && levelTierList && (
               <div className="space-y-3">
                 {levelTierList.tiers.map((bucket) => {
                   const items = tierOwnedOnly
@@ -867,6 +913,98 @@ export const MetaRankingView: React.FC<Props> = ({
                   );
                 })}
               </div>
+              )}
+
+              {tierRole === "bench" && shapleyBenchList && (
+                <div className="space-y-3">
+                  {shapleyBenchList.tiers.map((bucket) => {
+                    const items = tierOwnedOnly
+                      ? bucket.entries.filter((e) => e.ownership !== "none")
+                      : bucket.entries;
+                    if (items.length === 0) return null;
+                    const railStyle =
+                      bucket.tier === 1
+                        ? "bg-emerald-700 text-white"
+                        : bucket.tier === 2
+                          ? "bg-blue-600 text-white"
+                          : bucket.tier === 3
+                            ? "bg-amber-600 text-white"
+                            : "bg-slate-500 text-white";
+                    return (
+                      <div
+                        key={bucket.tier}
+                        className="flex overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xs"
+                      >
+                        <div
+                          className={`flex w-14 shrink-0 flex-col items-center justify-center px-2 py-3 text-center sm:w-16 ${railStyle}`}
+                        >
+                          <span className="text-[10px] font-bold uppercase opacity-90">Tier</span>
+                          <span className="text-2xl font-black leading-none">{bucket.tier}</span>
+                        </div>
+                        <div className="min-w-0 flex-1 p-3.5">
+                          <div className="mb-2.5 text-xs font-bold text-slate-500">
+                            {bucket.label} ({items.length})
+                          </div>
+                          <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                            {items.map((entry) => {
+                              const theme = getTypeTheme(entry.species.types[0]);
+                              const highlighted = entry.ownership !== "none";
+                              return (
+                                <div
+                                  key={entry.speciesId}
+                                  className={`flex items-center gap-2.5 rounded-xl border p-2.5 ${
+                                    highlighted
+                                      ? "border-emerald-400 bg-emerald-50/35"
+                                      : "border-slate-200 bg-white"
+                                  }`}
+                                >
+                                  <div
+                                    className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl"
+                                    style={{ backgroundColor: theme.cardBg }}
+                                  >
+                                    <img
+                                      src={getSpriteUrl(entry.speciesId)}
+                                      alt={entry.species.name}
+                                      className="pixel-sprite h-9 w-9 object-contain"
+                                    />
+                                  </div>
+                                  <div className="min-w-0 flex-1">
+                                    <div className="truncate text-xs font-extrabold text-slate-900">
+                                      {entry.species.name}
+                                    </div>
+                                    <div className="mt-0.5 flex flex-wrap items-baseline gap-1.5">
+                                      <span className="text-sm font-black text-emerald-700">
+                                        +{entry.marginalPct.toFixed(1).replace(".", ",")}%
+                                      </span>
+                                      <span className="text-[11px] font-semibold text-slate-500">
+                                        nota {entry.score}
+                                      </span>
+                                      {entry.ownership === "owned" && (
+                                        <span className="text-[10px] font-bold text-blue-600">você tem</span>
+                                      )}
+                                      {entry.ownership === "evolve" && (
+                                        <span className="text-[10px] font-bold text-emerald-700">
+                                          evoluir {entry.evolveFromName}
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="mt-0.5 truncate text-[10px] text-slate-500">
+                                      {entry.species.types.map((t) => TYPE_PT[t] ?? t).join(" / ")}
+                                      {entry.species.passive
+                                        ? ` · ${PASSIVE_SHORT_PT[entry.species.passive.k] ?? entry.species.passive.k} +${entry.species.passive.v}%`
+                                        : ""}
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           )}
 
@@ -2107,43 +2245,42 @@ export const MetaRankingView: React.FC<Props> = ({
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
             <div>
               <h2 className="text-lg font-black text-slate-950">
-                De onde saem os números (Motor V0.57)
+                De onde saem os números (Motor V0.57 — v4.0.0)
               </h2>
               <p className="mt-1 text-xs text-slate-600">
-                Transparência total: todas as fórmulas foram extraídas do próprio cliente V0.57 do PokéHunt (atualizado em 29/12/2026) e conferidas contra 36 sessões reais em jogo (erro médio ponderado de <strong>~3,9%</strong>).
+                Transparência total: todas as fórmulas seguem exatamente o registro de combate V0.57 do PokéHunt (29/12/2026) com <strong>23 mapas reais medidos</strong> (15 medições diretas + 8 mapas endgame calibrados em 34h+ de jogo real), 100% grátis e 100% somente leitura.
               </p>
             </div>
 
             <div className="grid gap-3 md:grid-cols-2">
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5 text-xs text-slate-700">
-                <h3 className="font-extrabold text-slate-950">⚔️ A luta é simulada golpe a golpe</h3>
-                <p>• Dano fixo por golpe (média oficial do jogo) e <strong>crítico dobra o golpe inteiro</strong>.</p>
-                <p>• <strong>Vantagem de nível:</strong> cada nível acima do selvagem dá <strong>+7% de dano</strong> (até 10 níveis); cada nível abaixo tira ~9% (1 a 5) e cai forte a partir do 6º.</p>
-                <p>• <strong>Estabilidade 100% / 97%:</strong> a luta é a média do dano cheio e com −3%, evitando que times que só matam por um fio pareçam melhores do que times com folga.</p>
-                <p>• <strong>1º golpe em área</strong> pega menos alvos (bando espalhado); do 2º em diante pega o bando inteiro.</p>
-                <p>• <strong>Alfas (1 em 22):</strong> 2,5× HP e 2× XP · <strong>Chefe (a cada 300 abates):</strong> ~6,5× HP e 4× XP, pausando a volta.</p>
+                <h3 className="font-extrabold text-slate-950">⚔️ A luta é simulada golpe a golpe (determinística)</h3>
+                <p>• Simula <strong>480 bandos em sequência</strong> com PRNG determinístico, recarga contínua durante a caminhada entre bandos e <strong>otimizador automático da ordem dos golpes</strong> (incluindo regra <code>só quando sobrar 1 selvagem</code>).</p>
+                <p>• <strong>Estabilidade 100% / 97%:</strong> média do dano cheio e com −3%, evitando que times que só matam por um fio pareçam melhores do que times com folga.</p>
+                <p>• <strong>1º golpe em área</strong> pega menos alvos (bando espalhado); do 2º em diante atinge <strong>91%</strong> do bando.</p>
+                <p>• <strong>Alfas (1 em 22):</strong> 2,5× HP e 2× XP · <strong>Chefe (a cada 300 abates):</strong> 5,83× HP e 4× XP, pausando a volta.</p>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5 text-xs text-slate-700">
-                <h3 className="font-extrabold text-slate-950">👟 Degrau de velocidade & volta de 60 s</h3>
-                <p>• <strong>O treinador anda em degraus:</strong> com 0–2% de velocidade no time ele demora <strong>+21% a mais</strong> entre bandos. Com <strong>3–4%</strong> (ex: 1 Arcanine, Dodrio, Pidgeot, Dugtrio, Fearow, Jolteon ou 2 Voador/Normal no banco) entra no passo rápido — e acima disso até 25% quase não muda.</p>
-                <p>• <strong>Volta e respawn (60 s):</strong> cada mapa é uma volta de ~8 bandos; bando morto só volta em 60 s (63–73 s em rotas/safári abertos). Time rápido demais acha pontos vazios (<code>⚡ Sobra dano</code> — prefira Psíquico XP no banco!).</p>
-                <p>• <strong>Velocidade de ataque V0.57:</strong> seu Pokémon ataca a cada <code>2,3 s − 5 ms × Vel</code> (1,2 s a 2,4 s); selvagens seguem a fórmula antiga.</p>
+                <h3 className="font-extrabold text-slate-950">👟 Degrau de velocidade (50 ms) & volta de 60 s</h3>
+                <p>• <strong>O treinador anda em degraus:</strong> quantização de 50 ms por tile — com 0–2% de velocidade ele demora <strong>+21% a mais</strong> entre bandos; com <strong>3–4%</strong> (1 Arcanine/Dodrio/Jolteon/Pidgeot ou 2 Voador/Normal) entra no passo rápido.</p>
+                <p>• <strong>Sigmoide de volta vazia (60–73 s):</strong> calcula a fração exata de voltas que encontram pontos vazios antes do respawn — explicando por que times rápidos demais em mapas curtos (ex.: Pokémon Mansion 2F) rendem menos XP/h!</p>
+                <p>• <strong>Defesa separada V0.57:</strong> ataques físicos usam <code>Def</code> e especiais usam <code>SpD</code>; seu ataque sai a cada <code>2,3 s − 5 ms × Vel</code>.</p>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5 text-xs text-slate-700">
-                <h3 className="font-extrabold text-slate-950">🗺️ Suas sessões ensinam o mapa</h3>
-                <p>• 14 caçadas populares já vêm <strong>medidas em jogo na V0.57</strong>; nas outras 225, estimamos o caminho pela tabela oficial do servidor.</p>
-                <p>• Quando você caça ≥ 3 min ao vivo ou usa <strong>Acertar com o jogo</strong> (com tempo, abates e XP/h de ~10 min), descontamos o tempo da luta e aprendemos o caminho físico do mapa — <strong>passando a valer pra qualquer outro time seu</strong> (derrubando o erro de ~19% pra ~6%!).</p>
-                <p>• Tudo fica salvo apenas no seu navegador, sem servidor externo.</p>
+                <h3 className="font-extrabold text-slate-950">🗺️ 23 mapas medidos + suas sessões ensinam o mapa</h3>
+                <p>• <strong>15 mapas diretos</strong> + <strong>8 mapas endgame</strong> (Sevault Canyon Entrance, Mt. Moon B2F Fundo, Berry Forest, Drefia, etc. — mais de <strong>2.000 minutos</strong> de sessões V0.57!) já vêm calibrados de fábrica, junto com spawns V0.57 verificados em todas as 239 caçadas.</p>
+                <p>• Quando você caça ≥ 3 min ao vivo ou usa <strong>Acertar com o jogo</strong>, o algoritmo aprende o caminho físico do mapa localmente e aplica para <strong>qualquer outro time seu</strong>.</p>
+                <p>• <strong>Valor de Shapley (Banco):</strong> na Tier List, mede a contribuição marginal real de cada Pokémon no banco em todas as ordens de entrada.</p>
               </div>
 
               <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5 text-xs text-slate-700">
-                <h3 className="font-extrabold text-slate-950">📈 Previsão 15 níveis, XP raw & 100% Somente Leitura</h3>
-                <p>• <strong>Até que nível vale ficar:</strong> re-simula os próximos 15 níveis evoluindo automaticamente apenas evoluções por nível (sem assumir pedras/tokens) e mantendo a caçada enquanto nenhuma outra passar de <strong>+5%</strong>.</p>
-                <p>• <strong>XP raw:</strong> rendimento cru do local (com alfas, chefes e pontos brilhantes +9%), antes de Premium, Pergaminho, Árvore, sinergia XP e multiplicador de diferença de nível.</p>
-                <p>• <strong>Tempo pro próximo nível:</strong> usa a velocidade real em que o XP faltante desceu nos últimos 15 minutos, reiniciando ao trocar time, caçada ou bônus.</p>
-                <p>• <strong>100% Somente Leitura:</strong> nunca envia comandos no jogo nem faz automação — só lê passivamente os dados da sua sessão.</p>
+                <h3 className="font-extrabold text-slate-950">📈 Rotas Nv→Nv, Reforços & 100% Somente Leitura</h3>
+                <p>• <strong>Rotas & Previsão 15 níveis:</strong> projeta sua caixa subindo de nível com evoluções automáticas por nível, margem de 5% e filtro anti-oscilação de 1 nível.</p>
+                <p>• <strong>Reforços & Próximo ponto da Árvore:</strong> calcula em milissegundos quais 5 capturas/evoluções mais aumentam sua XP/h na caçada atual e qual nó da Árvore paga mais no próximo ponto.</p>
+                <p>• <strong>Bestiário V0.57:</strong> taxa exata de tonto, Tier A/S/Shiny por hora, fila mais barata em PokeGold e melhor caçada sem largar XP (margem de 3%).</p>
+                <p>• <strong>100% Grátis & Somente Leitura:</strong> zero VIP, zero telemetria externa, zero comandos enviados ao jogo.</p>
               </div>
             </div>
           </div>

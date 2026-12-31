@@ -1130,7 +1130,15 @@ export function App() {
 
             {tab === "progress" && (
               <Suspense fallback={<LazyFallback />}>
-                <ProgressView player={player} />
+                <ProgressView
+                  player={player}
+                  analyses={autoAnalyses}
+                  onSelectHunt={(huntId) => {
+                    setPinnedLeadUid(null);
+                    setSelectedHuntId(huntId);
+                    setTab("hunts");
+                  }}
+                />
               </Suspense>
             )}
 

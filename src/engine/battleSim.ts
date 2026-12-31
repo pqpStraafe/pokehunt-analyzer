@@ -255,7 +255,7 @@ function buildUnit(
   const hp = hpIn !== undefined ? Math.min(maxHp, Math.max(1, Math.floor(hpIn))) : maxHp;
   const nf = nivelRef !== undefined ? Math.max(1, calcCombatLevelScale(nivelRef, cappedLv)) : 1;
 
-  const rawMoves = getPokemonMoves({ ...mon, lv: cappedLv });
+  const rawMoves = getPokemonMoves({ ...mon, lv: cappedLv }, true);
   const battleMoves = rawMoves
     .map((m) => ({
       ...m,

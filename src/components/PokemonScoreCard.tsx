@@ -69,20 +69,25 @@ export const PokemonScoreCard: React.FC<Props> = ({ mon, compact = false }) => {
   const bars = [
     {
       label: "Status da espécie",
-      sub: "comparados com as outras espécies",
+      sub: "comparados com as outras espécies (30%)",
       val: score.speciesStatsScore,
     },
     {
       label: "Golpes",
-      sub: "comparados com o melhor conjunto do jogo",
+      sub: "no mesmo corpo neutro vs melhor conjunto do jogo (20%)",
       val: score.movesScore,
     },
     {
       label: "IVs",
       sub: score.hasRealIvs
-        ? "pesa mais o que os golpes usam"
+        ? "80% dano + 20% resistência no que os golpes usam (20%)"
         : `estimado pelo Tier ${score.tier} (IVs exatos indisponíveis)`,
       val: score.ivsScore,
+    },
+    {
+      label: "Força (Tier, Fusão e Shiny)",
+      sub: `Tier ${score.tier}${(mon.fu ?? 0) > 0 ? ` · fusão +${mon.fu}` : ""}${mon.sh ? " · Shiny" : ""} (30%)`,
+      val: score.forceScore,
     },
   ];
 

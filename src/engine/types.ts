@@ -37,10 +37,13 @@ export interface SpeciesData {
   catchRate: number;
   expYield: number;
   growth: string;
+  growthCurve?: "r" | "m" | "d" | "l";
+  isLegendary?: boolean;
   evolves: EvolutionRule[];
   from: string | null;
   passive: { k: PassiveKey; v: number } | null;
   learnset: [number, string][];
+  huntLearnset?: [number, string][];
 }
 
 export interface MoveData {
@@ -81,8 +84,14 @@ export interface HuntData {
   base: string | null;
   juntos: [number, number];
   nvOffset: number;
+  wildMaxLv?: number;
   wildHpMult: number;
   wildDmgMult: number;
+  xpPerKill?: number;
+  reqBadge?: string | null;
+  fixedSpawns?: string[] | null;
+  spawnVerified?: boolean;
+  hasWeights?: boolean;
   spawns: HuntSpawn[];
   bench: {
     risk: [number, number, number];
@@ -391,6 +400,13 @@ export interface HuntAnalysis {
   walkSecBetweenPacks?: number;
   lapTimeSec?: number;
   respawnSec?: number;
+  emptyLapPct?: number;
+  mapSource?: "measured" | "crowd" | "table" | "media";
+  crowdSessions?: number;
+  crowdMinutes?: number;
+  packsPerLap?: number;
+  bossSecPerSpawn?: number;
+  bossKillRate?: number;
   wildLevelRange: [number, number];
   levelDelta: number;
   synergy: TeamSynergySummary;
@@ -412,6 +428,96 @@ export interface HuntAnalysis {
     sameLead: boolean;
     sameHunt: boolean;
   };
+}
+
+export interface HuntReinforcement {
+  sp: string;
+  species: SpeciesData;
+  gainPct: number;
+  role: "campo" | "banco";
+  replacesSp: string | null;
+  fromSp: string | null;
+  lv: number;
+  whereToCatch: {
+    huntId: string;
+    huntName: string;
+    huntLv: number;
+    sharePct: number;
+  } | null;
+}
+
+export interface TreePointGain {
+  key: "dano" | "xp" | "xp3" | "crit" | "banco";
+  label: string;
+  full: boolean;
+  gainPct: number;
+}
+
+export interface RouteMemberStatus {
+  sp: string;
+  name: string;
+  role: "campo" | "banco";
+  how: "tem" | "evolui" | "falta";
+  fromMon: PokeMon | null;
+  steps: { to: string; lv: number; how: string }[];
+  worthPct: number | null;
+  whereToCatch: { huntId: string; huntName: string; huntLv: number } | null;
+}
+
+export interface RouteLevelPlan {
+  lv: number;
+  hunt: HuntData;
+  lead: PokeMon;
+  bench: PokeMon[];
+  trainerXpPerHour: number;
+  rawXpPerHour: number;
+  risk: RiskLevel;
+  members: RouteMemberStatus[];
+  withoutPrepXpPerHour: number | null;
+  prepGainPct: number | null;
+  tierUpgrades: { tier: "B" | "A" | "S"; gainPct: number }[];
+  altHunts: { huntId: string; huntName: string; trainerXpPerHour: number }[];
+}
+
+export interface ShapleyBenchEntry {
+  speciesId: string;
+  species: SpeciesData;
+  tierBucket: 1 | 2 | 3 | 4;
+  score: number;
+  marginalPct: number;
+  ownership: "owned" | "evolve" | "none";
+  evolveFromName: string | null;
+}
+
+export interface BestiarySpeciesRate {
+  sp: string;
+  name: string;
+  rank: number;
+  claimedRank: number;
+  readyRanks: number;
+  catches: number;
+  remainingForNext: number;
+  nextGives: "raro" | "tonto";
+  sharePct: number;
+  catchesPerHour: number;
+  hoursToNextRank: number;
+}
+
+export interface BestiaryHuntPlan {
+  hunt: HuntData;
+  killsPerHour: number;
+  catchesPerHour: number;
+  stunPct: number;
+  ballsPerHour: number;
+  ranksPerDay: number;
+  rareRanksPerDay: number;
+  stunRanksPerDay: number;
+  tierAPerHour: number;
+  tierSPerHour: number;
+  shinyPerHour: number;
+  trainerXpPerHour: number;
+  fastestSpecies: BestiarySpeciesRate | null;
+  species: BestiarySpeciesRate[];
 }
 
 export interface PokemonEvaluation {

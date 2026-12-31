@@ -1,23 +1,39 @@
+// Exact PokéHunt V0.57 Pokémon 0–10 Analysis (`criarAnalise`) + Level Tier List (Em Campo + Shapley Value Banco)
+// 100% free & read-only — includes both Field Tier List (4 tiers + Tier S projection) and Shapley Bench Tier List!
+
+import {
+  avaliarExato,
+  bonusRapido,
+  buscaBancoExato,
+  getCompiledHunt,
+  penaRisco,
+  poolIdealPorNivel,
+  rascunhoScore,
+} from "./huntdexCore";
 import {
   DB,
   SPECIES_MAP,
   calcAttackIntervalMs,
-  calcHuntAtkStat,
+  calcDefMitigation,
   calcHuntHp,
   calcMoveDamage,
-  calcPokehuntForce,
   combinedMultiplier,
-  effectiveLevelOf,
   getLiveEvolutions,
   getPokemonMoves,
+  getRequiredBadgeForHunt,
   getSpecies,
-  moveEffectivePower,
   tierOf,
 } from "./pokehuntMath";
-import type { PlayerState, PokeMon, PokemonTier, SpeciesData } from "./types";
+import type {
+  PlayerState,
+  PokeMon,
+  PokemonTier,
+  ShapleyBenchEntry,
+  SpeciesData,
+} from "./types";
 
 export interface PokemonScoreBreakdown {
-  /** Final 0.0–10.0 score (rounded to 1 decimal, e.g. 7.4 or 8.9) */
+  /** Final 0.0–10.0 score (exact HuntDex 4-pillar weighted average, rounded to 1 decimal) */
   overall: number;
   /** Integer display score 0..10 */
   overallInt: number;
@@ -25,10 +41,12 @@ export interface PokemonScoreBreakdown {
   tier: PokemonTier;
   /** 0.0–10.0: Species base combat stats compared against all 151 Kanto species */
   speciesStatsScore: number;
-  /** 0.0–10.0: Moveset DPS quality compared against the best moveset in Kanto */
+  /** 0.0–10.0: Moveset DPS in a neutral [80,100,80,100,80,80] body vs best Kanto moveset */
   movesScore: number;
-  /** 0.0–10.0: IV quality weighted heavily toward the offensive stat(s) used by moves */
+  /** 0.0–10.0: IV quality via exact 0.8*DPS + 0.2*EHP [0..31] interpolation */
   ivsScore: number;
+  /** 0.0–10.0: Force pillar (Tier + 0.5*Fusion + 0.5*Shiny, capped at 10) */
+  forceScore: number;
   hasRealIvs: boolean;
   /** Which offensive stats the Pokémon's actual non-tackle moves use */
   usesAtk: boolean;
@@ -45,7 +63,7 @@ export interface LevelTierEntry {
   speciesId: string;
   species: SpeciesData;
   tierBucket: 1 | 2 | 3 | 4;
-  /** Big headline number normalized so #1 at this level ≈ 100 */
+  /** Big headline number normalized so #1 at this level == 100 */
   score: number;
   /** Parenthesized score if this species were Tier S at this level */
   scoreTierS: number;
@@ -67,133 +85,180 @@ export interface LevelTierListResult {
   allEntries: LevelTierEntry[];
 }
 
-const TIER_DEFAULT_IV: Record<PokemonTier, number> = {
-  S: 29,
-  A: 25,
-  B: 20,
-  C: 15,
-  D: 10,
-};
-
-// Precompute Kanto species stats & moveset benchmark distributions ONCE (~3ms)
-interface SpeciesBenchCache {
-  statScoreBySp: Map<string, number>;
-  moveScoreBySp: Map<string, number>;
+export interface ShapleyBenchTierListResult {
+  level: number;
+  tiers: {
+    tier: 1 | 2 | 3 | 4;
+    label: string;
+    entries: ShapleyBenchEntry[];
+  }[];
+  allEntries: ShapleyBenchEntry[];
 }
 
-let SPECIES_BENCH_CACHE: SpeciesBenchCache | null = null;
+const TIER_DEFAULT_IV: Record<PokemonTier, number> = {
+  S: 29,
+  A: 26,
+  B: 22,
+  C: 19,
+  D: 14,
+};
 
-function computeMovesetIndexForMon(mon: PokeMon, sp: SpeciesData): number {
-  const moves = getPokemonMoves(mon);
-  const nonTackle = moves.filter((m) => m.id !== "tackle");
-  const evalList = nonTackle.length > 0 ? nonTackle : moves;
-  const intervalMs = Math.max(850, calcAttackIntervalMs(mon));
+const NOTA_TIER: Record<PokemonTier, number> = {
+  D: 2,
+  C: 4,
+  B: 6,
+  A: 8,
+  S: 10,
+};
 
-  // Standardized neutral 5-target pack rotation over 60s with normalized offensive stat = 100
-  const packAvg = 5;
-  const scored = evalList
-    .map((m) => {
-      const stab = sp.types.includes(m.type) ? 1.5 : 1.0;
-      const acc = m.acc === 0 || m.acc >= 100 ? 1 : Math.max(0.55, m.acc / 100);
-      const effPow = moveEffectivePower(m);
-      const avgTargets =
-        m.targets === 1
-          ? 1
-          : Math.min(m.targets, Math.max(1, packAvg * (m.targets === 8 ? 0.68 : 0.82)));
-      const critE =
-        1 +
-        (m.highCrit ? DB.constants.highCrit : DB.constants.baseCrit) *
-          (DB.constants.critMult - 1);
-      const castVal = effPow * stab * acc * critE * avgTargets;
-      const cdMs = Math.max(intervalMs, m.cdSec * 1000);
-      return { castVal, cdMs };
-    })
-    .sort((a, b) => b.castVal - a.castVal);
+const PESO_ANALISE = { status: 0.3, golpes: 0.2, ivs: 0.2, forca: 0.3 };
+const BANDO_REF = 4;
 
-  const ready = new Array(scored.length).fill(0);
+// Exact 60-second V0.57 rotation DPS (optionally in a neutral [80,100,80,100,80,80] body!)
+function rotacaoDps60s(mon: PokeMon, neutralBody: boolean, packSize = BANDO_REF): number {
+  const sp = getSpecies(mon.sp);
+  const moves = getPokemonMoves(mon, false);
+  const intervalMs = neutralBody
+    ? Math.round(Math.max(1200, Math.min(2400, 2300 - 80 * 5)))
+    : calcAttackIntervalMs(mon);
+
+  const dmgs = moves.map((g) => {
+    const alvos = Math.min(g.targets, Math.max(1, packSize));
+    if (!neutralBody) {
+      return calcMoveDamage(mon, g, []) * alvos;
+    }
+    // Neutral body: stat=100, lv=mon.lv, force=1.0 (Tier C, IV 15)
+    const topo = Math.max(4, Math.round(((100 * mon.lv) / 50 + 4) * 3.2));
+    const medio = (Math.round(topo * 0.7) + topo) / 2;
+    const stab = sp.types.includes(g.type) ? 1.5 : 1;
+    const fAlvo = g.targets === 1 ? 1.75 : g.targets === 8 ? 0.6 : 1;
+    const pow =
+      g.id === "tackle"
+        ? g.power
+        : (76 + 0.3 * g.power) * 0.511 * fAlvo * (g.highCrit ? 1.125 / 1.25 : 1);
+    return Math.round(medio * (pow / 40) * stab * 1.4) * alvos;
+  });
+
+  const espera = moves.map((g) => (g.id === "tackle" ? intervalMs : Math.max(intervalMs, g.cdSec * 1000)));
+  const pronto = new Array(moves.length).fill(0);
   let total = 0;
-  for (let t = 0; t < 60_000; t += intervalMs) {
-    let picked = -1;
-    for (let i = 0; i < scored.length; i++) {
-      if (ready[i] <= t) {
-        picked = i;
-        break;
+
+  for (let agora = 0; agora < 60_000; agora += intervalMs) {
+    let u = -1;
+    let fraco = -1;
+    for (let i = 1; i < moves.length; i++) {
+      if (pronto[i] > agora) continue;
+      if (dmgs[i] < dmgs[0]) {
+        if (fraco < 0 || pronto[i] < pronto[fraco]) fraco = i;
+        continue;
       }
+      if (u < 0 || pronto[i] < pronto[u]) u = i;
     }
-    if (picked >= 0) {
-      total += scored[picked].castVal;
-      ready[picked] = t + scored[picked].cdMs;
-    }
+    if (u < 0) u = Math.max(0, fraco);
+    pronto[u] = agora + espera[u];
+    total += dmgs[u];
   }
   return total / 60;
 }
 
-function getSpeciesBenchCache(): SpeciesBenchCache {
-  if (SPECIES_BENCH_CACHE) return SPECIES_BENCH_CACHE;
-
-  const statRaws: { id: string; raw: number }[] = [];
-  const moveRaws: { id: string; raw: number }[] = [];
-
-  for (const sp of DB.species) {
-    const refMon: PokeMon = { uid: 0, sp: sp.id, lv: 50, tier: "B" };
-    const moves = getPokemonMoves(refMon).filter((m) => m.id !== "tackle");
-    const physCount = moves.filter((m) => m.isPhysical).length;
-    const specCount = moves.length - physCount;
-    const offStat =
-      moves.length > 0
-        ? (sp.atk * physCount + sp.spa * specCount) / moves.length
-        : Math.max(sp.atk, sp.spa);
-    const avgDef = (sp.def + sp.spd) / 2;
-    const speedFactor = 2000 / Math.max(1200, Math.min(2400, 2700 - sp.spe * 10));
-    const statRaw = offStat * speedFactor * 0.56 + sp.hp * 0.24 + avgDef * 0.2;
-    statRaws.push({ id: sp.id, raw: statRaw });
-
-    const moveRaw = computeMovesetIndexForMon(refMon, sp);
-    moveRaws.push({ id: sp.id, raw: moveRaw });
+// Physical damage share weighted by DPS per move (`fisico(sp, lv)` in HuntDex)
+function physicalShare(mon: PokeMon): number {
+  const moves = getPokemonMoves(mon, false);
+  const tSec = calcAttackIntervalMs(mon) / 1000;
+  let phys = 0;
+  let total = 0;
+  for (const g of moves) {
+    if (g.id === "tackle" && moves.length > 1) continue;
+    const v = (calcMoveDamage(mon, g, []) * Math.min(g.targets, BANDO_REF)) / Math.max(tSec, g.cdSec);
+    total += v;
+    if (g.isPhysical) phys += v;
   }
+  return total > 0 ? phys / total : 1;
+}
 
-  const normalize10 = (items: { id: string; raw: number }[], floor = 1.5) => {
-    const sorted = [...items].sort((a, b) => a.raw - b.raw);
-    const maxVal = sorted[sorted.length - 1]?.raw || 1;
-    const minVal = sorted[0]?.raw || 0;
-    const span = Math.max(1e-6, maxVal - minVal);
-    const out = new Map<string, number>();
-    sorted.forEach((it, idx) => {
-      const pctRank = sorted.length > 1 ? idx / (sorted.length - 1) : 1;
-      const linear = (it.raw - minVal) / span;
-      // Blend 60% linear ratio + 40% percentile rank so top meta Pokémon shine clearly at 8.5-10.0
-      const score = floor + (linear * 0.6 + pctRank * 0.4) * (10 - floor);
-      out.set(it.id, Math.round(score * 10) / 10);
-    });
-    return out;
-  };
+interface CruSpec {
+  f: number;
+  atq: number;
+  vel: number;
+  corpo: number;
+  rende: number;
+}
 
-  SPECIES_BENCH_CACHE = {
-    statScoreBySp: normalize10(statRaws, 1.8),
-    moveScoreBySp: normalize10(moveRaws, 2.0),
+const CRU_CACHE = new Map<string, CruSpec>();
+const FILA_CACHE = new Map<number, { atq: number[]; vel: number[]; corpo: number[]; rende: number[] }>();
+
+function getCru(spId: string, lv: number, customGb?: string[]): CruSpec {
+  const L = Math.max(1, Math.min(30, lv));
+  const key = `${spId}|${L}|${customGb ? customGb.join("+") : ""}`;
+  let r = CRU_CACHE.get(key);
+  if (!r) {
+    const s = getSpecies(spId);
+    const refMon: PokeMon = { uid: 0, sp: spId, lv: L, tier: "C", iv: [15, 15, 15, 15, 15, 15], gb: customGb };
+    const f = physicalShare(refMon);
+    const atq = f * s.atk + (1 - f) * s.spa;
+    const vel = Math.min(150, s.spe);
+    const corpo = (s.hp * (s.def + s.spd)) / 2;
+    const rende = rotacaoDps60s(refMon, true, BANDO_REF);
+    r = { f, atq, vel, corpo, rende };
+    CRU_CACHE.set(key, r);
+  }
+  return r;
+}
+
+function getFila(lv: number) {
+  const L = Math.max(1, Math.min(30, lv));
+  let r = FILA_CACHE.get(L);
+  if (!r) {
+    const all = DB.species.map((s) => getCru(s.id, L));
+    r = {
+      atq: all.map((x) => x.atq).sort((a, b) => a - b),
+      vel: all.map((x) => x.vel).sort((a, b) => a - b),
+      corpo: all.map((x) => x.corpo).sort((a, b) => a - b),
+      rende: all.map((x) => x.rende).sort((a, b) => a - b),
+    };
+    FILA_CACHE.set(L, r);
+  }
+  return r;
+}
+
+function percentileAbove(sorted: readonly number[], v: number): number {
+  let menor = 0;
+  let igual = 0;
+  for (let i = 0; i < sorted.length; i++) {
+    if (sorted[i] < v - 1e-9) menor++;
+    else if (sorted[i] <= v + 1e-9) igual++;
+  }
+  return (menor + Math.max(0, igual - 1) / 2) / Math.max(1, sorted.length - 1);
+}
+
+function clamp01(v: number): number {
+  return Math.max(0, Math.min(1, v));
+}
+
+function valeIvExact(mon: PokeMon, ivs: [number, number, number, number, number, number]): number {
+  const evalPair = (iv: [number, number, number, number, number, number]): [number, number] => {
+    const z: PokeMon = { uid: 0, sp: mon.sp, lv: mon.lv, tier: "C", iv, gb: mon.gb };
+    return [rotacaoDps60s(z, false, BANDO_REF), calcHuntHp(z) / (1 - calcDefMitigation(z))];
   };
-  return SPECIES_BENCH_CACHE;
+  const a = evalPair([0, 0, 0, 0, 0, 0]);
+  const b = evalPair([31, 31, 31, 31, 31, 31]);
+  const c = evalPair(ivs);
+  const p0 = clamp01((c[0] - a[0]) / (b[0] - a[0] || 1));
+  const p1 = clamp01((c[1] - a[1]) / (b[1] - a[1] || 1));
+  return 0.8 * p0 + 0.2 * p1;
 }
 
 export function scorePokemon0to10(mon: PokeMon): PokemonScoreBreakdown {
   const sp = getSpecies(mon.sp);
   const tier = tierOf(mon);
-  const cache = getSpeciesBenchCache();
-
-  const moves = getPokemonMoves(mon).filter((m) => m.id !== "tackle");
-  let usesAtk = moves.some((m) => m.isPhysical);
-  let usesSpa = moves.some((m) => !m.isPhysical);
-  if (!usesAtk && !usesSpa) {
-    usesAtk = sp.atk >= sp.spa;
-    usesSpa = sp.spa > sp.atk;
-  }
+  const c = getCru(sp.id, mon.lv, mon.gb);
+  const l = getFila(mon.lv);
 
   const hasRealIvs = Array.isArray(mon.iv) && mon.iv.length === 6;
   const defIv = TIER_DEFAULT_IV[tier];
   const ivValues: [number, number, number, number, number, number] = hasRealIvs
     ? [mon.iv![0], mon.iv![1], mon.iv![2], mon.iv![3], mon.iv![4], mon.iv![5]]
     : [defIv, defIv, defIv, defIv, defIv, defIv];
-
   const speciesValues: [number, number, number, number, number, number] = [
     sp.hp,
     sp.atk,
@@ -203,45 +268,35 @@ export function scorePokemon0to10(mon: PokeMon): PokemonScoreBreakdown {
     sp.spe,
   ];
 
-  // Weighted IV score (0..10): heavily prioritizes the offensive stat(s) used by the Pokémon's moves!
-  let wAtk = 0.05;
-  let wSpa = 0.05;
-  if (usesAtk && usesSpa) {
-    wAtk = 0.25;
-    wSpa = 0.25;
-  } else if (usesAtk) {
-    wAtk = 0.45;
-    wSpa = 0.05;
-  } else {
-    wAtk = 0.05;
-    wSpa = 0.45;
+  // Exact HuntDex 4 pillars (`status`, `golpes`, `ivs`, `forca`)
+  const speciesStatsScore =
+    Math.round(
+      10 *
+        (0.5 * percentileAbove(l.atq, c.atq) +
+          0.25 * percentileAbove(l.vel, c.vel) +
+          0.25 * percentileAbove(l.corpo, c.corpo)) *
+        10
+    ) / 10;
+
+  const topRende = l.rende[l.rende.length - 1] || 1;
+  const movesScore = Math.round(10 * clamp01((c.rende / topRende - 0.4) / 0.6) * 10) / 10;
+  const ivsScore = Math.round(10 * valeIvExact(mon, ivValues) * 10) / 10;
+  const forceScore =
+    Math.round(
+      Math.min(10, (NOTA_TIER[tier] ?? 4) + 0.5 * Math.min(10, mon.fu ?? 0) + (mon.sh ? 0.5 : 0)) * 10
+    ) / 10;
+
+  // Weighted final score (when IVs aren't read yet, re-normalize over the remaining 3 pillars!)
+  let s =
+    speciesStatsScore * PESO_ANALISE.status +
+    movesScore * PESO_ANALISE.golpes +
+    forceScore * PESO_ANALISE.forca;
+  let q = PESO_ANALISE.status + PESO_ANALISE.golpes + PESO_ANALISE.forca;
+  if (hasRealIvs) {
+    s += ivsScore * PESO_ANALISE.ivs;
+    q += PESO_ANALISE.ivs;
   }
-  const weightedIv =
-    ivValues[0] * 0.18 +
-    ivValues[1] * wAtk +
-    ivValues[2] * 0.09 +
-    ivValues[3] * wSpa +
-    ivValues[4] * 0.09 +
-    ivValues[5] * 0.14;
-  const ivsScore = Math.round(Math.min(10, Math.max(0.5, (weightedIv / 31) * 10)) * 10) / 10;
-
-  const speciesStatsScore = cache.statScoreBySp.get(sp.id) ?? 5.0;
-
-  // Evaluate moveset at this Pokémon's actual level/gb (clamped to max reference!)
-  const refMaxMoves = cache.moveScoreBySp.get(sp.id) ?? 5.0;
-  let movesScore = refMaxMoves;
-  if (mon.lv < 30 || (mon.gb && mon.gb.length > 0)) {
-    const actualMoveRaw = computeMovesetIndexForMon(mon, sp);
-    const fullLv50Raw = computeMovesetIndexForMon({ uid: 0, sp: sp.id, lv: 50, tier: "B" }, sp);
-    const ratio = fullLv50Raw > 0 ? Math.min(1.05, actualMoveRaw / fullLv50Raw) : 1;
-    movesScore = Math.round(Math.min(10, Math.max(1.5, refMaxMoves * ratio)) * 10) / 10;
-  }
-
-  // Tier/Fusion/Refinement adjustment (matches in-game reality: Tier S or high Fusion boosts final grade)
-  const multBonus = Math.min(1.2, Math.max(-0.8, (combinedMultiplier(mon) - 1.1) * 2.2));
-  const rawOverall =
-    speciesStatsScore * 0.36 + movesScore * 0.28 + ivsScore * 0.36 + multBonus;
-  const overall = Math.round(Math.min(10, Math.max(1, rawOverall)) * 10) / 10;
+  const overall = Math.round((s / q) * 10) / 10;
   const overallInt = Math.min(10, Math.max(1, Math.round(overall)));
 
   const verdict: PokemonScoreBreakdown["verdict"] =
@@ -255,6 +310,10 @@ export function scorePokemon0to10(mon: PokeMon): PokemonScoreBreakdown {
             ? "Mediano"
             : "Fraco";
 
+  // Blue radar highlight: pure Physical (>=65% phys), pure Special (<=35% phys), or Mixed (both!)
+  const usesAtk = c.f >= 0.35;
+  const usesSpa = c.f <= 0.65;
+
   return {
     overall,
     overallInt,
@@ -263,238 +322,387 @@ export function scorePokemon0to10(mon: PokeMon): PokemonScoreBreakdown {
     speciesStatsScore,
     movesScore,
     ivsScore,
+    forceScore,
     hasRealIvs,
     usesAtk,
     usesSpa,
-    highlightedAxes: [false, usesAtk, false, usesSpa, false, false],
+    highlightedAxes: [false, usesAtk, false, usesSpa, false, true],
     ivValues,
     speciesValues,
   };
 }
 
-// =========================================================================
-// TIER LIST BY TRAINER LEVEL (4 Tiers, 100-pt normalized scale + (Tier S) + Ownership)
-// =========================================================================
+// ===================== LEVEL TIER LIST — EM CAMPO (`tierCampo` + `notasSe`) =====================
 
-function canEvolveToTarget(
-  fromSp: string,
-  targetSp: string,
-  atLevel: number,
-  depth = 0
-): boolean {
-  if (depth > 3) return false;
-  for (const e of getLiveEvolutions(fromSp)) {
-    if (e.level && e.level > atLevel) continue;
-    if (e.to === targetSp) return true;
-    if (canEvolveToTarget(e.to, targetSp, atLevel, depth + 1)) return true;
+function getEvolvablePreEvos(targetSpId: string): string[] {
+  const out: string[] = [];
+  let cur: string | null = getSpecies(targetSpId).from;
+  let guard = 0;
+  while (cur && guard++ < 4) {
+    out.push(cur);
+    cur = SPECIES_MAP.get(cur)?.from ?? null;
   }
-  return false;
+  return out;
 }
 
-function evalSpeciesHuntScore(
-  mon: PokeMon,
-  hunts: typeof DB.hunts,
-  atLevel: number
-): { score: number; bestHuntId: string | null; bestHuntName: string | null } {
-  const sp = getSpecies(mon.sp);
-  const moves = getPokemonMoves(mon).filter((m) => m.id !== "tackle");
-  const evalMoves = moves.length > 0 ? moves : getPokemonMoves(mon);
-  const intervalSec = Math.max(0.85, calcAttackIntervalMs(mon) / 1000);
-  const hp = calcHuntHp(mon, atLevel);
-  const passiveDpsMult =
-    sp.passive?.k === "forca"
-      ? 1 + sp.passive.v / 100
-      : sp.passive?.k === "critico"
-        ? 1 + (sp.passive.v / 100) * 0.85
-        : sp.passive?.k === "xp"
-          ? 1 + sp.passive.v / 100
-          : sp.passive?.k === "veloz"
-            ? 1 + (sp.passive.v / 100) * 0.25
-            : 1;
-
-  let bestScore = 0;
-  let bestHuntId: string | null = null;
-  let bestHuntName: string | null = null;
-
-  for (const h of hunts) {
-    const packAvg = (h.juntos[0] + h.juntos[1]) / 2;
-    let bestMoveDps = 1;
-    for (const mv of evalMoves) {
-      let avgDmg = 0;
-      for (const s of h.spawns) {
-        const wSp = SPECIES_MAP.get(s.sp);
-        if (!wSp) continue;
-        avgDmg += calcMoveDamage(mon, mv, wSp.types, 0, atLevel) * s.weight;
+function finalFormsOnly(list: PokeMon[]): PokeMon[] {
+  const has = new Set(list.map((m) => m.sp));
+  return list.filter((m) => {
+    const queue = [m.sp];
+    for (let i = 0; i < queue.length; i++) {
+      for (const e of getLiveEvolutions(queue[i])) {
+        if (has.has(e.to)) return false;
+        if (!queue.includes(e.to)) queue.push(e.to);
       }
-      const acc = mv.acc === 0 || mv.acc >= 100 ? 1 : Math.max(0.55, mv.acc / 100);
-      const targets =
-        mv.targets === 1
-          ? 1
-          : Math.min(mv.targets, Math.max(1, packAvg * (mv.targets === 8 ? 0.68 : 0.82)));
-      const cdSec = Math.max(intervalSec, mv.cdSec);
-      const dps = (avgDmg * acc * targets) / cdSec;
-      if (dps > bestMoveDps) bestMoveDps = dps;
     }
-    // Weight by hunt base XP yield and survivability so glass cannons don't falsely dominate dangerous hunts
-    const survBonus = Math.pow(Math.max(200, hp) / 600, 0.14);
-    const huntXpWeight = h.bench?.xp?.[0] ? Math.pow(h.bench.xp[0] / 50000, 0.28) : 1;
-    const sc = bestMoveDps * passiveDpsMult * survBonus * huntXpWeight;
-    if (sc > bestScore) {
-      bestScore = sc;
-      bestHuntId = h.id;
-      bestHuntName = h.name;
-    }
-  }
-
-  return { score: bestScore, bestHuntId, bestHuntName };
+    return true;
+  });
 }
 
-export function computeLevelTierList(
-  player: PlayerState,
-  targetLevel?: number
-): LevelTierListResult {
-  const lv = Math.min(100, Math.max(5, Math.floor(targetLevel ?? player.trainerLevel)));
-  const allOwned = [...player.party, ...player.box];
+const TIER_LIST_CACHE = new Map<string, LevelTierListResult>();
 
-  // Index player's best owned copy per species (by combat force at `lv`)
-  const bestOwnedBySp = new Map<string, PokeMon>();
+export function computeLevelTierList(player: PlayerState, targetLevel?: number): LevelTierListResult {
+  const lv = Math.max(1, Math.min(100, Math.round(targetLevel ?? player.trainerLevel)));
+  const allOwned = [...player.party, ...player.box];
+  const ownedKey = `${lv}|${player.badges}|${allOwned.map((m) => `${m.sp}:${tierOf(m)}:${m.fu ?? 0}`).join(",")}`;
+  const cached = TIER_LIST_CACHE.get(ownedKey);
+  if (cached) return cached;
+  if (TIER_LIST_CACHE.size > 12) TIER_LIST_CACHE.clear();
+
+  const ownedBestBySp = new Map<string, PokeMon>();
   for (const m of allOwned) {
-    const prev = bestOwnedBySp.get(m.sp);
-    if (
-      !prev ||
-      calcPokehuntForce({ ...m, lv }, undefined, undefined, lv) >
-        calcPokehuntForce({ ...prev, lv }, undefined, undefined, lv)
-    ) {
-      bestOwnedBySp.set(m.sp, m);
-    }
+    const prev = ownedBestBySp.get(m.sp);
+    if (!prev || combinedMultiplier(m) > combinedMultiplier(prev)) ownedBestBySp.set(m.sp, m);
   }
 
-  // Relevant hunts around `lv` (top 14 by benchmark XP)
-  const nearHunts = DB.hunts
-    .filter((h) => h.calcLv >= Math.max(1, lv - 8) && h.calcLv <= lv + 6)
-    .sort((a, b) => (b.bench?.xp?.[0] ?? 0) - (a.bench?.xp?.[0] ?? 0))
-    .slice(0, 14);
-  const evalHunts = nearHunts.length > 0 ? nearHunts : DB.hunts.slice(0, 12);
+  // Available species at this level (final forms only, like HuntDex `finais(poolIdeal(lv))`)
+  const idealPool = poolIdealPorNivel(lv, "B");
+  const finalPool = finalFormsOnly(idealPool);
+  const synPlayer: PlayerState = {
+    ...player,
+    source: "demo",
+    trainerLevel: lv,
+    premium: true,
+    premiumBonusPercent: 50,
+    xpScrollActive: false,
+    scrollBonusPercent: 0,
+    hudXpBonusPercent: 50,
+  };
 
-  // Include all final Kanto species + strong mid-stages obtainable at `lv` (skip unevolved weak babies unless owned)
-  const candidateSpecies = DB.species.filter((sp) => {
-    const evos = getLiveEvolutions(sp.id);
-    if (evos.length === 0) return true; // Final evolution or standalone
-    // Also include mid-stage if its next evolution requires a level higher than `lv` (e.g. Kadabra/Dragonair/Haunter at lower lv)
-    if (evos.every((e) => (e.level ?? 0) > lv) && sp.hp + sp.atk + sp.spa >= 180) return true;
-    return false;
-  });
+  // Candidate hunts unlocked near this level
+  const candidateHunts = DB.hunts.filter(
+    (h) =>
+      h.calcLv >= Math.max(1, lv - 16) &&
+      h.calcLv <= lv + 5 &&
+      getRequiredBadgeForHunt(h.listLv, player.badgeIds, player.badges, false) === null
+  );
+  const huntsToTest = candidateHunts.length > 0 ? candidateHunts : DB.hunts.slice(0, 12);
+
+  // Representative 5-mon balanced synergy bench (fast step + Trio/Mente baseline)
+  const stdBench = ["arcanine", "gyarados", "venusaur", "alakazam", "hitmonlee"].map((sp, i) => ({
+    uid: -50 - i,
+    sp,
+    lv,
+    tier: "C" as const,
+  }));
 
   const rawRows: {
     sp: SpeciesData;
-    rawMain: number;
-    rawTierS: number;
-    ownership: "owned" | "evolve" | "none";
-    ownedMon: PokeMon | null;
-    evolveFromName: string | null;
+    v: number;
+    vTierS: number;
     bestHuntId: string | null;
     bestHuntName: string | null;
   }[] = [];
 
-  for (const sp of candidateSpecies) {
-    const exactOwned = bestOwnedBySp.get(sp.id) ?? null;
-    let ownership: "owned" | "evolve" | "none" = exactOwned ? "owned" : "none";
-    let refMon: PokeMon | null = exactOwned;
-    let evolveFromName: string | null = null;
+  for (const m of finalPool) {
+    const sp = getSpecies(m.sp);
+    const benchForM = stdBench.filter((b) => b.sp !== sp.id).slice(0, 5);
+    const ownedCopy = ownedBestBySp.get(sp.id);
+    const refMon: PokeMon = ownedCopy
+      ? { ...ownedCopy, lv }
+      : { uid: -1, sp: sp.id, lv, tier: "C" };
+    const refMonS: PokeMon = { uid: -2, sp: sp.id, lv, tier: "S" };
 
-    if (!exactOwned) {
-      // Check if player owns a pre-evolution that can evolve into `sp.id` at `lv`
-      let bestPre: PokeMon | null = null;
-      for (const m of bestOwnedBySp.values()) {
-        if (m.sp === sp.id) continue;
-        if (canEvolveToTarget(m.sp, sp.id, lv)) {
-          if (
-            !bestPre ||
-            combinedMultiplier(m) > combinedMultiplier(bestPre) ||
-            (combinedMultiplier(m) === combinedMultiplier(bestPre) && m.lv > bestPre.lv)
-          ) {
-            bestPre = m;
-          }
-        }
-      }
-      if (bestPre) {
-        ownership = "evolve";
-        refMon = bestPre;
-        evolveFromName = getSpecies(bestPre.sp).name;
-      }
+    // Fast draft screen across candidate hunts (`rascunhoScore`), then exact `avaliarExato` on top 5 hunts!
+    const draftRanked = huntsToTest
+      .map((h) => ({ h, sc: rascunhoScore(h, refMon, synPlayer, "trainer_xp", lv) }))
+      .filter((x) => x.sc > 0)
+      .sort((a, b) => b.sc - a.sc)
+      .slice(0, 5);
+
+    const huntScores: { id: string; name: string; val: number }[] = [];
+    for (const { h } of draftRanked) {
+      const { r } = avaliarExato(h, [refMon, ...benchForM], 0, synPlayer, lv);
+      const v = r.treinador * penaRisco(r.porBando, r.susto);
+      if (v > 0) huntScores.push({ id: h.id, name: h.name, val: v });
     }
+    huntScores.sort((a, b) => b.val - a.val);
+    const top3 = huntScores.slice(0, 3);
+    const v =
+      top3.length > 0
+        ? 0.95 * top3[0].val + 0.05 * (top3.reduce((s, x) => s + x.val, 0) / top3.length)
+        : 0;
 
-    // Main score uses Tier B baseline (or player's actual owned/pre-evo Tier+IV projected at `lv`!)
-    const mainMon: PokeMon = refMon
-      ? {
-          uid: refMon.uid,
-          sp: sp.id,
-          lv: Math.min(lv, Math.max(effectiveLevelOf(refMon, lv), Math.min(lv, 30))),
-          iv: refMon.iv,
-          tier: refMon.tier,
-          tr: refMon.tr,
-          fu: refMon.fu,
-          rf: refMon.rf,
-          sh: refMon.sh,
-          ms: refMon.ms,
-        }
-      : { uid: 0, sp: sp.id, lv, tier: "B", iv: [20, 20, 20, 20, 20, 20] };
-
-    // Wait: for fair apples-to-apples species ranking at `lv`, evaluate `mainMon` AT `lv` (so a Lv 15 Abra you own shows what Alakazam achieves at your trainer level!)
-    const mainAtLv: PokeMon = { ...mainMon, lv };
-    const tierSAtLv: PokeMon = {
-      uid: 0,
-      sp: sp.id,
-      lv,
-      tier: "S",
-      tr: "S",
-      iv: [29, 29, 29, 29, 29, 29],
-    };
-
-    const evalMain = evalSpeciesHuntScore(mainAtLv, evalHunts, lv);
-    const evalS = evalSpeciesHuntScore(tierSAtLv, evalHunts, lv);
+    // Exact Tier S evaluation on its top 2 hunts (`notasSe`)
+    let vTierS = v;
+    for (const th of top3.slice(0, 2)) {
+      const hObj = huntsToTest.find((x) => x.id === th.id);
+      if (!hObj) continue;
+      const { r } = avaliarExato(hObj, [refMonS, ...benchForM], 0, synPlayer, lv);
+      const vs = r.treinador * penaRisco(r.porBando, r.susto);
+      if (vs > vTierS) vTierS = vs;
+    }
 
     rawRows.push({
       sp,
-      rawMain: evalMain.score,
-      rawTierS: evalS.score,
-      ownership,
-      ownedMon: refMon,
-      evolveFromName,
-      bestHuntId: evalMain.bestHuntId,
-      bestHuntName: evalMain.bestHuntName,
+      v,
+      vTierS: Math.max(v, vTierS),
+      bestHuntId: top3[0]?.id ?? null,
+      bestHuntName: top3[0]?.name ?? null,
     });
   }
 
-  rawRows.sort((a, b) => b.rawMain - a.rawMain || b.rawTierS - a.rawTierS);
-  const topRaw = rawRows[0]?.rawMain || 1;
+  rawRows.sort((a, b) => b.v - a.v);
+  const maxV = rawRows[0]?.v || 1;
+  const norms = rawRows.map((x) => (x.v / maxV) * 100);
+  const mean = norms.reduce((a, b) => a + b, 0) / Math.max(1, norms.length);
+  const std = Math.sqrt(norms.reduce((a, b) => a + (b - mean) ** 2, 0) / Math.max(1, norms.length));
 
-  const allEntries: LevelTierEntry[] = rawRows.map((r) => {
-    const score = Math.max(10, Math.round((r.rawMain / topRaw) * 100));
-    const scoreTierS = Math.max(score, Math.round((r.rawTierS / topRaw) * 100));
+  const allEntries: LevelTierEntry[] = rawRows.map((row, idx) => {
+    const scoreExact = norms[idx];
+    const score = Math.max(1, Math.round(scoreExact));
+    const scoreTierS = Math.max(score, Math.round((row.vTierS / maxV) * 100));
     const tierBucket: 1 | 2 | 3 | 4 =
-      score >= 90 ? 1 : score >= 78 ? 2 : score >= 64 ? 3 : 4;
+      scoreExact >= Math.min(99.5, mean + 1.4 * std)
+        ? 1
+        : scoreExact >= mean + 0.6 * std
+          ? 2
+          : scoreExact >= mean - 0.4 * std
+            ? 3
+            : 4;
+
+    const ownedMon = ownedBestBySp.get(row.sp.id) ?? null;
+    let ownership: LevelTierEntry["ownership"] = ownedMon ? "owned" : "none";
+    let evolveFromName: string | null = null;
+    if (!ownedMon) {
+      for (const preId of getEvolvablePreEvos(row.sp.id)) {
+        if (ownedBestBySp.has(preId)) {
+          ownership = "evolve";
+          evolveFromName = getSpecies(preId).name;
+          break;
+        }
+      }
+    }
+
     return {
-      speciesId: r.sp.id,
-      species: r.sp,
+      speciesId: row.sp.id,
+      species: row.sp,
       tierBucket,
       score,
       scoreTierS,
-      ownership: r.ownership,
-      ownedUid: r.ownedMon?.uid ?? null,
-      ownedMon: r.ownedMon,
-      evolveFromName: r.evolveFromName,
-      bestHuntId: r.bestHuntId,
-      bestHuntName: r.bestHuntName,
+      ownership,
+      ownedUid: ownedMon?.uid ?? null,
+      ownedMon,
+      evolveFromName,
+      bestHuntId: row.bestHuntId,
+      bestHuntName: row.bestHuntName,
     };
   });
 
-  const tiers: LevelTierListResult["tiers"] = [
-    { tier: 1, label: "Muito acima da média", entries: allEntries.filter((e) => e.tierBucket === 1) },
-    { tier: 2, label: "Acima da média", entries: allEntries.filter((e) => e.tierBucket === 2) },
-    { tier: 3, label: "Na média", entries: allEntries.filter((e) => e.tierBucket === 3) },
-    { tier: 4, label: "Abaixo da média", entries: allEntries.filter((e) => e.tierBucket === 4) },
-  ];
+  const LABELS: Record<1 | 2 | 3 | 4, string> = {
+    1: "Muito acima da média",
+    2: "Acima da média",
+    3: "Na média",
+    4: "Abaixo da média",
+  };
+  const tiers = ([1, 2, 3, 4] as const).map((t) => ({
+    tier: t,
+    label: LABELS[t],
+    entries: allEntries.filter((e) => e.tierBucket === t),
+  }));
 
-  return { level: lv, tiers, allEntries };
+  const result: LevelTierListResult = { level: lv, tiers, allEntries };
+  TIER_LIST_CACHE.set(ownedKey, result);
+  return result;
+}
+
+// ===================== SHAPLEY VALUE BENCH TIER LIST (`tierBanco`) =====================
+
+const FAT = [1, 1, 2, 6, 24, 120];
+const SHAPLEY_WEIGHTS = [1, 2, 3, 4, 5].map((n) =>
+  Array.from({ length: n }, (_, k) => (FAT[k] * FAT[n - 1 - k]) / FAT[n])
+);
+
+const SHAPLEY_CACHE = new Map<string, ShapleyBenchTierListResult>();
+
+/**
+ * Exact Shapley Value bench tier list (`tierBanco` from HuntDex):
+ * For each top lead on its best hunt at `targetLevel`, places each unique `(types, passive)` bench archetype
+ * into its optimal 5-slot bench and averages its marginal XP/h contribution across ALL 2^4 = 16 subset entry orders!
+ * Solves combo synergy credit and passive cap distortion cleanly.
+ */
+export function computeShapleyBenchTierList(
+  player: PlayerState,
+  targetLevel?: number
+): ShapleyBenchTierListResult {
+  const lv = Math.max(1, Math.min(100, Math.round(targetLevel ?? player.trainerLevel)));
+  const allOwned = [...player.party, ...player.box];
+  const ownedSet = new Set(allOwned.map((m) => m.sp));
+  const key = `${lv}|${player.badges}|${[...ownedSet].sort().join(",")}`;
+  const cached = SHAPLEY_CACHE.get(key);
+  if (cached) return cached;
+  if (SHAPLEY_CACHE.size > 8) SHAPLEY_CACHE.clear();
+
+  const fieldList = computeLevelTierList(player, lv);
+  const pool = finalFormsOnly(poolIdealPorNivel(lv, "C"));
+  const synPlayer: PlayerState = {
+    ...player,
+    source: "demo",
+    trainerLevel: lv,
+    premium: true,
+    premiumBonusPercent: 50,
+    xpScrollActive: false,
+    scrollBonusPercent: 0,
+    hudXpBonusPercent: 50,
+  };
+
+  // Pick top 3 distinct-archetype leads at this level with their best hunts
+  const topContexts: { hunt: (typeof DB.hunts)[number]; lead: PokeMon; optBench: PokeMon[] }[] = [];
+  for (const entry of fieldList.allEntries.slice(0, 4)) {
+    if (!entry.bestHuntId) continue;
+    const hunt = DB.hunts.find((h) => h.id === entry.bestHuntId);
+    if (!hunt) continue;
+    const lead: PokeMon = { uid: -1, sp: entry.speciesId, lv, tier: "C" };
+    const { bench } = buscaBancoExato(hunt, lead, pool, synPlayer, "trainer_xp", 5, lv);
+    topContexts.push({ hunt, lead, optBench: bench });
+    if (topContexts.length >= 3) break;
+  }
+
+  // Group species with identical (sorted types + passive) — they have identical Shapley bench value!
+  const groupMap = new Map<string, PokeMon[]>();
+  for (const m of pool) {
+    const s = getSpecies(m.sp);
+    const gk = `${[...s.types].sort().join(",")}|${s.passive ? `${s.passive.k}:${s.passive.v}` : ""}`;
+    let arr = groupMap.get(gk);
+    if (!arr) {
+      arr = [];
+      groupMap.set(gk, arr);
+    }
+    arr.push(m);
+  }
+  const groups = [...groupMap.values()];
+  const sums = new Map<PokeMon[], number[]>(groups.map((g) => [g, []]));
+
+  for (const { hunt, lead, optBench } of topContexts) {
+    const ch = getCompiledHunt(hunt);
+    const soloVal = (() => {
+      const { r } = avaliarExato(hunt, [lead], 0, synPlayer, lv);
+      return r.treinador * penaRisco(r.porBando, r.susto);
+    })();
+    if (!(soloVal > 0)) continue;
+
+    // Cache fast subset values per bench species-set
+    const subMemo = new Map<string, number>();
+    const evalSub = (ban: PokeMon[]): number => {
+      const ck = ban.map((x) => x.sp).sort().join(",");
+      let v = subMemo.get(ck);
+      if (v === undefined) {
+        const { r } = avaliarExato(hunt, [lead, ...ban], 0, synPlayer, lv);
+        v = r.treinador * penaRisco(r.porBando, r.susto);
+        subMemo.set(ck, v);
+      }
+      return v;
+    };
+
+    for (const g of groups) {
+      const rep = g.find((x) => optBench.some((z) => z.sp === x.sp)) ?? g.find((x) => x.sp !== lead.sp);
+      if (!rep) continue;
+
+      let ban = [...optBench];
+      let idx = ban.findIndex((x) => x.sp === rep.sp);
+      if (idx < 0) {
+        // Place `rep` into the best slot of optBench using fast bonus score
+        let bestJ = 0;
+        let bestScore = -Infinity;
+        for (let j = 0; j < ban.length; j++) {
+          const testBan = ban.map((z, k) => (k === j ? rep : z));
+          const b = bonusRapido(
+            lead.sp,
+            testBan.map((z) => z.sp),
+            false
+          );
+          const sc = (1 + b.forca) * (1 + b.combo) * (b.veloz >= 0.025 ? 1.2 : 1) * (1 + b.critico);
+          if (sc > bestScore) {
+            bestScore = sc;
+            bestJ = j;
+          }
+        }
+        ban[bestJ] = rep;
+        idx = bestJ;
+      }
+
+      const resto = ban.filter((_, j) => j !== idx);
+      const weights = SHAPLEY_WEIGHTS[resto.length] ?? SHAPLEY_WEIGHTS[0];
+      let shapley = 0;
+      const subsets = 1 << resto.length;
+      for (let mask = 0; mask < subsets; mask++) {
+        const sub: PokeMon[] = [];
+        for (let j = 0; j < resto.length; j++) if ((mask >> j) & 1) sub.push(resto[j]);
+        shapley += weights[sub.length] * (evalSub([...sub, rep]) - evalSub(sub));
+      }
+      sums.get(g)!.push(shapley / soloVal);
+    }
+    void ch;
+  }
+
+  const flat = [...sums.entries()]
+    .filter(([, vals]) => vals.length > 0)
+    .flatMap(([g, vals]) => {
+      const avg = vals.reduce((a, b) => a + b, 0) / vals.length;
+      return g.map((m) => ({ sp: m.sp, v: avg }));
+    })
+    .sort((a, b) => b.v - a.v);
+
+  const topo = Math.max(1e-6, flat[0]?.v ?? 0);
+  const allEntries: ShapleyBenchEntry[] = flat.map((row) => {
+    const sp = getSpecies(row.sp);
+    const tierBucket: 1 | 2 | 3 | 4 =
+      row.v >= 0.75 * topo ? 1 : row.v >= 0.5 * topo ? 2 : row.v >= 0.3 * topo ? 3 : 4;
+    let ownership: ShapleyBenchEntry["ownership"] = ownedSet.has(row.sp) ? "owned" : "none";
+    let evolveFromName: string | null = null;
+    if (ownership === "none") {
+      for (const preId of getEvolvablePreEvos(row.sp)) {
+        if (ownedSet.has(preId)) {
+          ownership = "evolve";
+          evolveFromName = getSpecies(preId).name;
+          break;
+        }
+      }
+    }
+    return {
+      speciesId: row.sp,
+      species: sp,
+      tierBucket,
+      score: Math.max(0, Math.round((row.v / topo) * 100)),
+      marginalPct: Math.round(row.v * 1000) / 10,
+      ownership,
+      evolveFromName,
+    };
+  });
+
+  const LABELS: Record<1 | 2 | 3 | 4, string> = {
+    1: "Essenciais no banco",
+    2: "Fortes no banco",
+    3: "Úteis por sinergia",
+    4: "Situacionais",
+  };
+  const tiers = ([1, 2, 3, 4] as const).map((t) => ({
+    tier: t,
+    label: LABELS[t],
+    entries: allEntries.filter((e) => e.tierBucket === t),
+  }));
+
+  const result: ShapleyBenchTierListResult = { level: lv, tiers, allEntries };
+  SHAPLEY_CACHE.set(key, result);
+  return result;
 }

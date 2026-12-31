@@ -41,8 +41,11 @@ import {
 } from "../engine/pokehuntMath";
 import { POTION_META, evaluatePotions } from "../engine/progression";
 import {
+  computeHuntReinforcements,
   computeHuntSessionPhysics,
+  computeTreeNextPoints,
   isHuntMeasuredInGame,
+  syncUserCalibrationToCore,
 } from "../engine/simulator";
 import type {
   BenchPolicy,
@@ -202,7 +205,7 @@ export const HuntView: React.FC<Props> = ({
   const [search, setSearch] = useState("");
   const [moodFilter, setMoodFilter] = useState("all");
   const [listLimit, setListLimit] = useState(80);
-  const [footerTab, setFooterTab] = useState<"moves" | "potions" | "bolas" | "spawns">("moves");
+  const [footerTab, setFooterTab] = useState<"moves" | "reforcos" | "potions" | "bolas" | "spawns">("moves");
 
   const activeAnalysis =
     viewingCurrentSetup && currentSetupAnalysis ? currentSetupAnalysis : propActiveAnalysis;
@@ -220,6 +223,23 @@ export const HuntView: React.FC<Props> = ({
   const ballAudit = useMemo(
     () => evaluateBalls(player, activeAnalysis),
     [player, activeAnalysis]
+  );
+
+  // Lazy-computed on-demand when Reforços & Árvore tab is open (~14ms!)
+  const reinforcements = useMemo(
+    () =>
+      footerTab === "reforcos" && activeAnalysis
+        ? computeHuntReinforcements(activeAnalysis, player, goal, 5)
+        : [],
+    [footerTab, activeAnalysis, player, goal]
+  );
+
+  const treeNextPoints = useMemo(
+    () =>
+      footerTab === "reforcos" && activeAnalysis
+        ? computeTreeNextPoints(activeAnalysis, player, goal)
+        : [],
+    [footerTab, activeAnalysis, player, goal]
   );
 
   // F5 live overlay: read real-time XP/HP/lv from `player` even when `activeAnalysis` comes from `simPlayer`
@@ -699,6 +719,7 @@ export const HuntView: React.FC<Props> = ({
       setCalError(res.error ?? "Valores inválidos.");
       return;
     }
+    syncUserCalibrationToCore();
     setCalibrateOpen(false);
     onCalibrationChanged?.(
       `Mapa "${hunt.name}" calibrado (${res.learnedWalkSec ? `${res.learnedWalkSec.toFixed(1)}s entre bandos` : "ajustado"}) — vale agora pra qualquer time!`
@@ -1172,9 +1193,16 @@ export const HuntView: React.FC<Props> = ({
                 >
                   ✓ Calibrada ({activeAnalysis.calibratedMinutes}m · {activeAnalysis.calibratedSource === "manual" ? "manual" : "auto"})
                 </span>
+              ) : activeAnalysis.mapSource === "crowd" ? (
+                <span
+                  title={`Mapa calibrado com ${activeAnalysis.crowdSessions ?? 1} sessões reais V0.57 (${activeAnalysis.crowdMinutes ?? 0} min · ~${activeAnalysis.packsPerLap ?? 7} bandos/volta)`}
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200"
+                >
+                  ✓ Medida ({activeAnalysis.crowdSessions} sessões · {activeAnalysis.crowdMinutes}m)
+                </span>
               ) : isHuntMeasuredInGame(hunt.id) ? (
                 <span
-                  title="Tempo real entre bandos medido em jogo na versão V0.57"
+                  title={`Tempo real entre bandos medido em jogo na V0.57 (${activeAnalysis.packsPerLap ?? 7} bandos/volta · respawn ${activeAnalysis.respawnSec ?? 67}s)`}
                   className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200"
                 >
                   ✓ Medida no jogo
@@ -1202,10 +1230,10 @@ export const HuntView: React.FC<Props> = ({
               )}
               {activeAnalysis.respawnCapped && (
                 <span
-                  title="Seu titular já mata tão rápido que espera os selvagens renascerem — priorize passivas de XP ou Veloz no banco!"
+                  title={`Seu titular completa a volta em ~${activeAnalysis.lapTimeSec ?? "?"}s vs respawn ${activeAnalysis.respawnSec ?? 67}s (${activeAnalysis.emptyLapPct ?? 0}% de voltas vazias) — mais dano pode não render mais XP; priorize XP/Veloz no banco!`}
                   className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-bold text-violet-800"
                 >
-                  ⚡ Sobra dano (prefira XP/Veloz)
+                  ⚡ Sobra dano{activeAnalysis.emptyLapPct ? ` (${Math.round(activeAnalysis.emptyLapPct)}% volta vazia)` : ""}
                 </span>
               )}
               <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700">
@@ -1789,6 +1817,17 @@ export const HuntView: React.FC<Props> = ({
                 Golpes ({moveRecommendations.length})
               </button>
               <button
+                onClick={() => setFooterTab("reforcos")}
+                className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold transition ${
+                  footerTab === "reforcos"
+                    ? "bg-white text-slate-950 shadow-2xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
+                Reforços & Árvore
+              </button>
+              <button
                 onClick={() => setFooterTab("potions")}
                 className={`inline-flex items-center gap-1.5 rounded-md px-2.5 py-1 text-xs font-bold transition ${
                   footerTab === "potions"
@@ -1883,7 +1922,111 @@ export const HuntView: React.FC<Props> = ({
             )}
           </div>
 
-          {footerTab === "moves" ? (
+          {footerTab === "reforcos" ? (
+            <div className="mt-3 space-y-4">
+              {/* Top 5 Catch / Evolve Reinforcements for THIS hunt */}
+              <div>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-xs font-extrabold text-slate-900">
+                    Top Reforços pra {hunt.name} (Capturar ou Evoluir agora)
+                  </div>
+                  <span className="text-[11px] text-slate-500">
+                    Simulado na luta exata golpe a golpe (espécies disponíveis até Nv {player.trainerLevel})
+                  </span>
+                </div>
+                {reinforcements.length === 0 ? (
+                  <p className="mt-2 rounded-xl border border-emerald-200 bg-emerald-50/70 px-3.5 py-2.5 text-xs font-semibold text-emerald-900">
+                    Seu elenco já cobre as melhores peças disponíveis para esta caçada no Nv {player.trainerLevel}!
+                  </p>
+                ) : (
+                  <div className="mt-2 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                    {reinforcements.map((rf) => {
+                      const th = getTypeTheme(rf.species.types[0]);
+                      return (
+                        <div
+                          key={rf.sp}
+                          className="flex flex-col justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-3"
+                        >
+                          <div className="flex items-start justify-between gap-2">
+                            <div className="flex items-center gap-2">
+                              <div
+                                className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg"
+                                style={{ backgroundColor: th.cardBg }}
+                              >
+                                <img
+                                  src={getSpriteUrl(rf.sp)}
+                                  alt={rf.species.name}
+                                  className="pixel-sprite h-9 w-9 object-contain"
+                                />
+                              </div>
+                              <div>
+                                <div className="text-xs font-extrabold text-slate-950">
+                                  {rf.species.name}
+                                </div>
+                                <div className="text-[11px] font-semibold text-slate-600">
+                                  {rf.fromSp
+                                    ? `Evoluir ${SPECIES_MAP.get(rf.fromSp)?.name ?? rf.fromSp}`
+                                    : "Capturar novo"}{" "}
+                                  · {rf.role === "campo" ? "Em campo" : "No banco"}
+                                </div>
+                              </div>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-emerald-100 px-2 py-0.5 text-xs font-black text-emerald-800">
+                              +{formatPct(rf.gainPct)}
+                            </span>
+                          </div>
+                          <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-200/70 pt-1.5 text-[11px] text-slate-600">
+                            <span>
+                              {rf.replacesSp
+                                ? `Entra no lugar de ${SPECIES_MAP.get(rf.replacesSp)?.name ?? rf.replacesSp}`
+                                : "Preenche vaga livre"}
+                            </span>
+                            {!rf.fromSp && rf.whereToCatch && (
+                              <button
+                                type="button"
+                                onClick={() => onSelectHunt(rf.whereToCatch!.huntId)}
+                                className="font-bold text-blue-600 hover:underline"
+                              >
+                                Pegar em {rf.whereToCatch.huntName} ({rf.whereToCatch.sharePct}%) →
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+
+              {/* Exact Next Point in Trainer Tree for THIS hunt & team */}
+              {treeNextPoints.length > 0 && (
+                <div className="rounded-xl border border-slate-200 bg-white p-3.5">
+                  <div className="text-xs font-extrabold text-slate-900">
+                    Próximo ponto na Árvore de Talentos (ganho real nesta caçada)
+                  </div>
+                  <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-5">
+                    {treeNextPoints.map((tp, idx) => (
+                      <div
+                        key={tp.key}
+                        className={`rounded-lg border px-2.5 py-2 text-xs ${
+                          tp.full
+                            ? "border-slate-200 bg-slate-50 text-slate-400"
+                            : idx === 0 && tp.gainPct > 0
+                              ? "border-emerald-300 bg-emerald-50/70 text-emerald-950"
+                              : "border-slate-200 bg-white text-slate-700"
+                        }`}
+                      >
+                        <div className="truncate font-bold">{tp.label.split(" (")[0]}</div>
+                        <div className="mt-0.5 text-sm font-black">
+                          {tp.full ? "Máximo" : `+${formatDec(tp.gainPct)}%`}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </div>
+          ) : footerTab === "moves" ? (
             <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
               {moveRecommendations.map((rec) => {
                 const tTheme = getTypeTheme(rec.move.type);
@@ -2343,6 +2486,7 @@ export const HuntView: React.FC<Props> = ({
                   type="button"
                   onClick={() => {
                     removeMapCalibration(hunt.id);
+                    syncUserCalibrationToCore();
                     setCalibrateOpen(false);
                     onCalibrationChanged?.(`Calibração personalizada de "${hunt.name}" removida.`);
                   }}

@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   Crown,
   Egg,
+  Map as MapIcon,
   Sparkles,
   TreePine,
 } from "lucide-react";
@@ -27,20 +28,24 @@ import {
 import {
   GYM_DEFS,
   evaluateBestiary,
+  evaluateBestiaryPlanner,
   evaluateChallengers,
   evaluateDayCare,
   evaluateGyms,
   evaluateTrainerTree,
 } from "../engine/progression";
-import type { PlayerState, PokeMon } from "../engine/types";
-import { TIER_COLORS, formatDec, formatInt, getTypeTheme } from "../utils/format";
+import { buildProgressionRoute } from "../engine/routePlanner";
+import type { BallId, HuntAnalysis, PlayerState, PokeMon } from "../engine/types";
+import { TIER_COLORS, formatDec, formatInt, formatXpCompact, getTypeTheme } from "../utils/format";
 import { TypeWatermark } from "./TypeWatermark";
 
 interface Props {
   player: PlayerState;
+  analyses?: HuntAnalysis[];
+  onSelectHunt?: (huntId: string) => void;
 }
 
-type SubTab = "gyms" | "tree" | "bestiary";
+type SubTab = "gyms" | "routes" | "tree" | "bestiary";
 
 function gymUnlockedHuntsRange(gymId: string, recLv: number): string {
   const idx = GYM_DEFS.findIndex((g) => g.id === gymId);
@@ -95,17 +100,29 @@ function summarizeCounterTargets(
   return { label: `${maxMult}× contra ${names.join(", ")}`, maxMult };
 }
 
-export const ProgressView: React.FC<Props> = ({ player }) => {
+export const ProgressView: React.FC<Props> = ({ player, analyses = [], onSelectHunt }) => {
   const [sub, setSub] = useState<SubTab>("gyms");
   const [selectedGymId, setSelectedGymId] = useState<string | null>(null);
   const [showAllChallengers, setShowAllChallengers] = useState(false);
   const [showLeague, setShowLeague] = useState(false);
+  const [bestiaryBall, setBestiaryBall] = useState<BallId>("poke");
 
   const gyms = useMemo(() => evaluateGyms(player), [player]);
   const challengers = useMemo(() => evaluateChallengers(player), [player]);
   const tree = useMemo(() => evaluateTrainerTree(player), [player]);
   const bestiary = useMemo(() => evaluateBestiary(player), [player]);
   const dayCare = useMemo(() => evaluateDayCare(player), [player]);
+
+  // Lazy-computed on-demand when Rotas or Bestiário tabs are opened!
+  const routePlans = useMemo(
+    () => (sub === "routes" ? buildProgressionRoute(player) : []),
+    [sub, player]
+  );
+
+  const bestiaryPlan = useMemo(
+    () => (sub === "bestiary" ? evaluateBestiaryPlanner(player, analyses, bestiaryBall, 24) : null),
+    [sub, player, analyses, bestiaryBall]
+  );
 
   const activeGym =
     (selectedGymId ? gyms.find((g) => g.gym.id === selectedGymId) : null) ??
@@ -166,17 +183,23 @@ export const ProgressView: React.FC<Props> = ({ player }) => {
             Central de Progressão
           </h2>
           <p className="text-xs text-slate-500">
-            Simulador de 300 lutas reais para Ginásios, Desafiantes e Liga Kanto + Árvore, Bestiário e Creche.
+            Simulador de 300 lutas reais para Ginásios, Desafiantes e Liga Kanto + Rotas Nv→Nv, Árvore, Bestiário e Creche.
           </p>
         </div>
 
-        <div className="flex items-center gap-1 rounded-xl bg-slate-100 p-1">
+        <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
           {[
             {
               id: "gyms" as const,
               label: "Ginásios & Desafiantes",
               icon: <Award className="h-3.5 w-3.5" />,
               badge: freeChallengers.length,
+            },
+            {
+              id: "routes" as const,
+              label: "Rotas (Nv → Nv)",
+              icon: <MapIcon className="h-3.5 w-3.5" />,
+              badge: 0,
             },
             {
               id: "tree" as const,
@@ -752,6 +775,192 @@ export const ProgressView: React.FC<Props> = ({ player }) => {
         </div>
       )}
 
+      {/* SUBTAB 1B: LEVELING ROUTE PLANNER (ROTAS NV -> NV) */}
+      {sub === "routes" && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-4">
+            <h3 className="text-base font-extrabold text-slate-950">
+              Rotas de Progressão (do Nv {player.trainerLevel} até o Nv 100)
+            </h3>
+            <p className="mt-0.5 text-xs text-slate-600">
+              Simula sua caixa evoluindo junto com você em cada marco de nível. Mantém seu time anterior quando a diferença for menor que 1%, mostra exatamente quem <strong>já tem</strong>, quem <strong>só evoluir</strong> e quem <strong>falta pegar</strong> (com o ganho exato de preparar o time e a diferença de ter Tier B/A/S em campo!).
+            </p>
+          </div>
+
+          <div className="space-y-3">
+            {routePlans.map((step) => (
+              <div
+                key={step.lv}
+                className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="rounded-full bg-slate-900 px-2.5 py-0.5 text-xs font-black text-white">
+                        Nv {step.lv}
+                      </span>
+                      {onSelectHunt ? (
+                        <button
+                          type="button"
+                          onClick={() => onSelectHunt(step.hunt.id)}
+                          className="text-base font-extrabold text-slate-950 hover:text-blue-600 hover:underline"
+                        >
+                          {step.hunt.name}
+                        </button>
+                      ) : (
+                        <span className="text-base font-extrabold text-slate-950">{step.hunt.name}</span>
+                      )}
+                      <span className="rounded-md bg-slate-100 px-2 py-0.5 text-[11px] font-bold text-slate-600">
+                        Caçada Nv {step.hunt.listLv}
+                      </span>
+                      <span
+                        className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
+                          step.risk === "baixo"
+                            ? "bg-emerald-50 text-emerald-700"
+                            : step.risk === "médio"
+                              ? "bg-amber-50 text-amber-800"
+                              : "bg-rose-50 text-rose-700"
+                        }`}
+                      >
+                        Risco {step.risk}
+                      </span>
+                    </div>
+                    {step.altHunts.length > 0 && (
+                      <div className="mt-1 text-[11px] text-slate-500">
+                        Alternativas:{" "}
+                        {step.altHunts.map((a, i) => (
+                          <span key={a.huntId}>
+                            {i > 0 ? " · " : ""}
+                            {onSelectHunt ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectHunt(a.huntId)}
+                                className="font-semibold text-slate-700 hover:text-blue-600 hover:underline"
+                              >
+                                {a.huntName} ({formatXpCompact(a.trainerXpPerHour)}/h)
+                              </button>
+                            ) : (
+                              `${a.huntName} (${formatXpCompact(a.trainerXpPerHour)}/h)`
+                            )}
+                          </span>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  <div className="text-right">
+                    <div className="text-lg font-black text-slate-950">
+                      ≈ {formatXpCompact(step.trainerXpPerHour)}/h
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Raw {formatXpCompact(step.rawXpPerHour)}/h
+                      {step.prepGainPct && step.prepGainPct >= 2 ? (
+                        <span className="ml-1.5 font-bold text-emerald-700">
+                          (+{formatDec(step.prepGainPct)}% vs sem preparar)
+                        </span>
+                      ) : null}
+                    </div>
+                  </div>
+                </div>
+
+                {/* 6 Team Cards (Field + 5 Bench) with Tem / Evoluir / Falta badges */}
+                <div className="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
+                  {step.members.map((m, idx) => {
+                    const sp = getSpecies(m.sp);
+                    const th = getTypeTheme(sp.types[0]);
+                    const statusColor =
+                      m.how === "tem"
+                        ? "border-emerald-200 bg-emerald-50/40"
+                        : m.how === "evolui"
+                          ? "border-blue-200 bg-blue-50/50"
+                          : "border-amber-200 bg-amber-50/50";
+                    return (
+                      <div
+                        key={`${step.lv}-${m.sp}-${idx}`}
+                        className={`rounded-xl border p-2.5 ${statusColor}`}
+                      >
+                        <div className="flex items-center gap-2">
+                          <div
+                            className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg"
+                            style={{ backgroundColor: th.cardBg }}
+                          >
+                            <img
+                              src={getSpriteUrl(m.sp)}
+                              alt={m.name}
+                              className="pixel-sprite h-8 w-8 object-contain"
+                            />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="truncate text-xs font-extrabold text-slate-950">
+                              {idx === 0 ? "★ " : ""}
+                              {m.name}
+                            </div>
+                            <div className="text-[10px] font-bold">
+                              {m.how === "tem" ? (
+                                <span className="text-emerald-700">✓ Já tem</span>
+                              ) : m.how === "evolui" ? (
+                                <span className="text-blue-700">↑ Só evoluir</span>
+                              ) : (
+                                <span className="text-amber-800">+ Falta pegar</span>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+
+                        {m.how === "evolui" && m.steps.length > 0 && (
+                          <div className="mt-1.5 text-[10px] leading-snug text-blue-900">
+                            De {m.fromMon ? getSpecies(m.fromMon.sp).name : "?"} (
+                            {m.steps.map((st) => `${st.how} Nv ${st.lv}`).join(" → ")})
+                          </div>
+                        )}
+                        {m.how === "falta" && m.whereToCatch && (
+                          <div className="mt-1.5 text-[10px] leading-snug text-amber-900">
+                            Pegar em{" "}
+                            {onSelectHunt ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectHunt(m.whereToCatch!.huntId)}
+                                className="font-bold underline"
+                              >
+                                {m.whereToCatch.huntName}
+                              </button>
+                            ) : (
+                              m.whereToCatch.huntName
+                            )}
+                          </div>
+                        )}
+                        {m.worthPct != null && m.worthPct >= 1 && (
+                          <div className="mt-1 text-[10px] font-extrabold text-slate-700">
+                            vale +{formatDec(m.worthPct)}% XP/h
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+
+                {/* Tier B / A / S Field Lead Upgrade Gains */}
+                {step.tierUpgrades.length > 0 && (
+                  <div className="mt-2.5 flex flex-wrap items-center gap-1.5 border-t border-slate-100 pt-2 text-[11px] text-slate-600">
+                    <span className="font-bold text-slate-700">
+                      Se {step.members[0]?.name} em campo fosse:
+                    </span>
+                    {step.tierUpgrades.map((tu) => (
+                      <span
+                        key={tu.tier}
+                        className="rounded-md bg-indigo-50 px-2 py-0.5 font-extrabold text-indigo-800"
+                      >
+                        Tier {tu.tier} (+{formatDec(tu.gainPct)}%)
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* SUBTAB 3: BESTIARY & DAY CARE */}
       {sub === "bestiary" && (
         <div className="space-y-5">
@@ -760,10 +969,11 @@ export const ProgressView: React.FC<Props> = ({ player }) => {
             <div className="rounded-xl border border-slate-200 bg-white p-4">
               <div className="text-xs font-semibold text-slate-500">Bônus Global de Tier A / S / Shiny</div>
               <div className="mt-1 text-2xl font-extrabold text-blue-700">
-                +{bestiary.totalTierBonusPct}%
+                +{bestiaryPlan?.rareBonusPct ?? bestiary.totalTierBonusPct}%
               </div>
               <div className="text-xs text-slate-500">
-                {bestiary.totalClaimedRanks} ranks resgatados · +{bestiary.totalStunBonusPct}% chance de tonto
+                {bestiaryPlan?.totalClaimedRanks ?? bestiary.totalClaimedRanks} ranks resgatados · +
+                {bestiaryPlan?.stunBonusPct ?? bestiary.totalStunBonusPct}% chance de tonto
               </div>
             </div>
 
@@ -786,61 +996,218 @@ export const ProgressView: React.FC<Props> = ({ player }) => {
             </div>
           </div>
 
-          {/* Bestiary Opportunities */}
-          <div className="rounded-2xl border border-slate-200 bg-white p-5">
-            <h3 className="text-base font-extrabold text-slate-950">
-              Melhores Ranks de Bestiário (Custo-Benefício)
-            </h3>
-            {bestiary.opportunities.length === 0 ? (
-              <p className="mt-2 text-xs text-slate-500">
-                Continue capturando com Free Ball para acumular 250 capturas nas espécies baratas (Rattata, Pidgey, Caterpie, Weedle, Magikarp = 2.500 PG pelo Rank 1!).
-              </p>
-            ) : (
-              <div className="mt-3 grid grid-cols-1 gap-2.5 sm:grid-cols-2">
-                {bestiary.opportunities.map((o) => (
+          {/* Best Balanced Hunt (Highest Bestiary Ranks within 3% of Top XP/h!) */}
+          {bestiaryPlan?.bestBalancedHunt && (
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-blue-200 bg-blue-50/70 p-4">
+              <div>
+                <div className="text-[11px] font-black uppercase tracking-wide text-blue-700">
+                  Melhor caçada pra fechar Bestiário sem largar XP (margem de 3%)
+                </div>
+                <div className="mt-0.5 flex flex-wrap items-center gap-2">
+                  <span className="text-base font-extrabold text-slate-950">
+                    {bestiaryPlan.bestBalancedHunt.hunt.name}
+                  </span>
+                  <span className="rounded-full bg-white px-2 py-0.5 text-xs font-bold text-blue-800 shadow-2xs">
+                    +{formatDec(bestiaryPlan.bestBalancedHunt.ranksPerDay, 2)} ranks/24h
+                  </span>
+                  <span className="text-xs font-semibold text-slate-700">
+                    {formatDec(bestiaryPlan.bestBalancedHunt.catchesPerHour)} cap/h · Tonto{" "}
+                    {formatDec(bestiaryPlan.bestBalancedHunt.stunPct, 2)}%
+                  </span>
+                </div>
+              </div>
+              {onSelectHunt && (
+                <button
+                  type="button"
+                  onClick={() => onSelectHunt(bestiaryPlan.bestBalancedHunt!.hunt.id)}
+                  className="rounded-lg bg-blue-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-blue-700"
+                >
+                  Abrir caçada →
+                </button>
+              )}
+            </div>
+          )}
+
+          {/* Ready-to-Claim Queue ordered Cheapest PokeGold First */}
+          {bestiaryPlan && bestiaryPlan.readyQueue.length > 0 && (
+            <div className="rounded-2xl border border-emerald-200 bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h3 className="text-base font-extrabold text-slate-950">
+                  Fila de Resgate Pronta ({bestiaryPlan.readyQueue.length} ranks ·{" "}
+                  {formatInt(bestiaryPlan.totalReadyGold)} PG total)
+                </h3>
+                <span className="text-xs font-semibold text-emerald-700">
+                  Ordenado do mais barato pro mais caro (todos valem +1%!)
+                </span>
+              </div>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {bestiaryPlan.readyQueue.slice(0, 12).map((q) => (
                   <div
-                    key={o.speciesId}
-                    className={`flex items-center justify-between gap-3 rounded-xl border p-3 ${
-                      o.readyToClaim
-                        ? "border-emerald-300 bg-emerald-50/60"
-                        : "border-slate-200 bg-slate-50/60"
-                    }`}
+                    key={`${q.sp}-${q.rank}`}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50/50 p-2.5"
                   >
-                    <div className="flex items-center gap-2.5">
-                      <img
-                        src={getSpriteUrl(o.speciesId)}
-                        alt={o.name}
-                        className="pixel-sprite h-10 w-10 object-contain"
-                      />
+                    <div className="flex items-center gap-2">
+                      <img src={getSpriteUrl(q.sp)} alt={q.name} className="pixel-sprite h-8 w-8 object-contain" />
                       <div>
-                        <div className="text-sm font-extrabold text-slate-900">
-                          {o.name} · Rank {o.nextRank}
+                        <div className="text-xs font-extrabold text-slate-900">
+                          {q.name} · Rank {q.rank}
                         </div>
-                        <div className="text-[11px] text-slate-600">
-                          {formatInt(o.catches)}/{formatInt(o.nextThreshold)} ({o.progressPct}%) ·{" "}
-                          <strong>{formatInt(o.claimCostGold)} PG</strong> · {o.bonusLabel}
+                        <div className="text-[10px] text-slate-600">
+                          <strong>{formatInt(q.costGold)} PG</strong> ·{" "}
+                          {q.gives === "tonto" ? "+1% Tonto" : "+1% A/S/Shiny"}
                         </div>
                       </div>
                     </div>
-
-                    {o.readyToClaim && (
-                      <span
-                        className={`shrink-0 rounded-lg px-2.5 py-1 text-[11px] font-bold ${
-                          player.gold >= o.claimCostGold
-                            ? "bg-emerald-100 text-emerald-800"
-                            : "bg-slate-200 text-slate-600"
-                        }`}
-                      >
-                        {player.gold >= o.claimCostGold
-                          ? "Pronto p/ resgatar no jogo"
-                          : "PG insuf."}
-                      </span>
-                    )}
+                    <span className="text-[10px] font-bold text-emerald-800">
+                      acum. {formatInt(q.cumulativeGold)}
+                    </span>
                   </div>
                 ))}
               </div>
-            )}
-          </div>
+            </div>
+          )}
+
+          {/* Top Bestiary Hunts Table (Exact V0.56/V0.57 Stun, Tier A/S & Shiny/h!) */}
+          {bestiaryPlan && bestiaryPlan.topHuntsByRanks.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="text-base font-extrabold text-slate-950">
+                    Onde fechar Bestiário & Caçar Tier A / S / Shiny
+                  </h3>
+                  <p className="text-xs text-slate-500">
+                    Chances exatas V0.57 de ficar tonto, capturas/h, Tier A (≥ Nv 26), Tier S (≥ Nv 41) e Shiny já com seu bônus de Bestiário.
+                  </p>
+                </div>
+                <div className="inline-flex rounded-lg border border-slate-200 bg-slate-100 p-0.5 text-xs font-bold">
+                  {(
+                    [
+                      { id: "free", label: "Free (20%)" },
+                      { id: "poke", label: "Poké (40%)" },
+                      { id: "great", label: "Great (50%)" },
+                      { id: "ultra", label: "Ultra (60%)" },
+                    ] as const
+                  ).map((b) => (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => setBestiaryBall(b.id)}
+                      className={`rounded-md px-2 py-1 transition ${
+                        bestiaryBall === b.id ? "bg-white text-slate-950 shadow-2xs" : "text-slate-600"
+                      }`}
+                    >
+                      {b.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="mt-3 overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase text-slate-500">
+                    <tr>
+                      <th className="px-2.5 py-2">Caçada</th>
+                      <th className="px-2.5 py-2 text-right">Ranks/24h</th>
+                      <th className="px-2.5 py-2 text-right">Tonto</th>
+                      <th className="px-2.5 py-2 text-right">Cap/h</th>
+                      <th className="px-2.5 py-2 text-right">Tier A/24h</th>
+                      <th className="px-2.5 py-2 text-right">Shiny/24h</th>
+                      <th className="px-2.5 py-2">Mais rápida</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {bestiaryPlan.topHuntsByRanks.slice(0, 10).map((hp) => (
+                      <tr
+                        key={hp.hunt.id}
+                        onClick={() => onSelectHunt?.(hp.hunt.id)}
+                        className="cursor-pointer transition hover:bg-blue-50/50"
+                      >
+                        <td className="px-2.5 py-2 font-bold text-slate-900">
+                          {hp.hunt.name}{" "}
+                          <span className="text-[10px] font-semibold text-slate-400">
+                            Nv {hp.hunt.listLv}
+                          </span>
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-black text-emerald-700">
+                          +{formatDec(hp.ranksPerDay, 2)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right text-slate-700">
+                          {formatDec(hp.stunPct, 2)}%
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-semibold text-slate-800">
+                          {formatDec(hp.catchesPerHour)}
+                        </td>
+                        <td className="px-2.5 py-2 text-right text-slate-700">
+                          {hp.tierAPerHour > 0 ? formatDec(hp.tierAPerHour * 24, 2) : "—"}
+                        </td>
+                        <td className="px-2.5 py-2 text-right font-semibold text-amber-700">
+                          {formatDec(hp.shinyPerHour * 24, 2)}
+                        </td>
+                        <td className="px-2.5 py-2 text-slate-600">
+                          {hp.fastestSpecies ? (
+                            <span>
+                              <strong>{hp.fastestSpecies.name}</strong> (
+                              {hp.fastestSpecies.hoursToNextRank < 200
+                                ? `${formatDec(hp.fastestSpecies.hoursToNextRank)}h`
+                                : "—"}
+                              )
+                            </span>
+                          ) : (
+                            "—"
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* Almost There ("Quase lá") — Closest species to next Bestiary rank with best hunt */}
+          {bestiaryPlan && bestiaryPlan.almostThere.length > 0 && (
+            <div className="rounded-2xl border border-slate-200 bg-white p-5">
+              <h3 className="text-base font-extrabold text-slate-950">
+                Quase lá — Espécies mais perto do próximo Rank
+              </h3>
+              <div className="mt-3 grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
+                {bestiaryPlan.almostThere.slice(0, 9).map((it) => (
+                  <div
+                    key={it.sp}
+                    className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5"
+                  >
+                    <div className="flex items-center gap-2">
+                      <img src={getSpriteUrl(it.sp)} alt={it.name} className="pixel-sprite h-8 w-8 object-contain" />
+                      <div>
+                        <div className="text-xs font-extrabold text-slate-900">
+                          {it.name} · Rank {it.nextRank}
+                        </div>
+                        <div className="text-[10px] text-slate-600">
+                          Faltam <strong>{formatInt(it.remaining)}</strong> · {formatInt(it.costGold)} PG
+                        </div>
+                        {it.bestHuntName && (
+                          <div className="text-[10px] text-blue-700">
+                            {onSelectHunt && it.bestHuntId ? (
+                              <button
+                                type="button"
+                                onClick={() => onSelectHunt(it.bestHuntId!)}
+                                className="font-semibold hover:underline"
+                              >
+                                Melhor: {it.bestHuntName}
+                                {it.hoursAtBestHunt != null ? ` (~${formatDec(it.hoursAtBestHunt)}h)` : ""}
+                              </button>
+                            ) : (
+                              `Melhor: ${it.bestHuntName}`
+                            )}
+                          </div>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Day Care Breeding Card */}
           <div className="rounded-2xl border border-slate-200 bg-white p-5">
