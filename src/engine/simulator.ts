@@ -160,14 +160,18 @@ export function resolveLiveHunt(hunt: HuntData, player?: PlayerState): HuntData 
   if (!ov || !ov.species || ov.species.length === 0) return hunt;
   const combined = [...ov.species];
   if (ov.rare && !combined.includes(ov.rare)) combined.push(ov.rare);
-  const validSpecies = combined.filter((sp) => SPECIES_MAP.has(sp));
+  const validSpecies = [...new Set(combined.filter((sp) => SPECIES_MAP.has(sp)))];
   if (validSpecies.length === 0) return hunt;
 
-  // Preserve exact server spawn weights (`hasWeights`) whenever live catalog reports the exact same species set!
-  if (hunt.hasWeights) {
-    const curSet = hunt.spawns.map((s) => s.sp).sort().join(",");
-    const ovSet = [...new Set(validSpecies)].sort().join(",");
-    if (curSet === ovSet) return hunt;
+  // HARD GUARD (v4.2.3): If any monster in S2C 42 failed to resolve to a Kanto species (e.g. legacy Tibia bestiaryId)
+  // OR the override is a subset of our verified/weighted V0.57 spawns (e.g. omitted rare or unresolved spawn),
+  // NEVER drop monsters or throw away exact server spawn weights!
+  const hadUnresolved = validSpecies.length < new Set(combined).size;
+  if (hunt.hasWeights || hunt.spawnVerified) {
+    const curIds = new Set(hunt.spawns.map((s) => s.sp));
+    const allInCur = validSpecies.every((sp) => curIds.has(sp));
+    if (allInCur) return hunt;
+    if (hadUnresolved && validSpecies.length < hunt.spawns.length) return hunt;
   }
 
   const raw = validSpecies.map((sp) => ({
@@ -186,6 +190,7 @@ export function resolveLiveHunt(hunt: HuntData, player?: PlayerState): HuntData 
     ...hunt,
     fixedSpawns: validSpecies,
     spawnVerified: true,
+    hasWeights: false,
     spawns,
   };
 }

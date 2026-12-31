@@ -1326,11 +1326,13 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
         const species: string[] = [];
         if (Array.isArray(h.monsters) && h.monsters.length > 0) {
           for (const mon of h.monsters as Record<string, unknown>[]) {
+            // Exact PokéHunt client rule (`Bk(J.name)` in chunk-GIT44BS2.js):
+            // ALWAYS prefer `mon.name` first because `mon.bestiaryId` can hold a legacy Tibia creature ID!
             const sp =
-              typeof mon?.bestiaryId === "string" && mon.bestiaryId
-                ? mon.bestiaryId.toLowerCase()
-                : typeof mon?.name === "string" && mon.name
-                  ? slugify(mon.name)
+              typeof mon?.name === "string" && mon.name.trim()
+                ? slugify(mon.name)
+                : typeof mon?.bestiaryId === "string" && mon.bestiaryId.trim()
+                  ? slugify(mon.bestiaryId)
                   : "";
             if (sp && !species.includes(sp)) species.push(sp);
           }

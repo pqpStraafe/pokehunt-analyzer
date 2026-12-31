@@ -1,10 +1,10 @@
 {
   "repo": "pqpStraafe/pokehunt-analyzer",
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
-  "minBridgeVersion": "4.2.0",
+  "minBridgeVersion": "4.2.3",
   "changelog": [
-    "Correção CRÍTICA da Auto-Calibração entre Caçadas (v4.2.2): corrigido o vazamento de sessão ao trocar de caçada (ex.: 19 min em Sevault Canyon contaminando Berry Forest na neve como 'Calibrada (19m)' e inflando 207k → 295k!). Removido o multiplicador cego, limpa calibrações antigas (v5) e só auto-calibra após ≥ 8 min contínuos no mesmo mapa e time com solução física válida!",
-    "Correção nos Golpes ao Vivo (`as(e)`): mescla os 2 golpes base em `gb` com todos os golpes desbloqueados do learnset (até 5 golpes), corrigindo casos como Gengar S (249k → ~500k)!",
-    "Modo Dividido Real (Split-Screen no Dock) com divisória arrastável + Dark/Light Mode + 113 Pesos Oficiais de Spawn — 100% grátis e somente leitura!"
+    "Correção DEFINITIVA nos Spawns ao Vivo (v4.2.3): corrigido o bug no S2C 42 (`hunt-catalog`) onde `mon.bestiaryId` (IDs legados) fazia o analisador apagar Pokémon da fase (como o Wigglytuff em Berry Forest na neve!), inflando artificialmente o XP/h de 207k para 312k e jogando Sevault Canyon para #3! Agora usa `mon.name` igual ao cliente oficial do PokéHunt e nunca descarta espécies nem pesos oficiais verificados!",
+    "Anti-Vazamento na Auto-Calibração (v5) + Golpes ao Vivo (`as(e)`): mescla todos os 5 golpes desbloqueados (corrige Gengar S 249k → ~500k) e bloqueia vazamento de sessão ao trocar de mapa!",
+    "Modo Dividido Real (Split-Screen no Dock) com divisória arrastável + Dark/Light Mode — 100% grátis e somente leitura!"
   ]
 }
