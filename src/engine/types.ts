@@ -232,6 +232,7 @@ export interface DayCareState {
 }
 
 export interface LiveSessionStats {
+  huntId?: string;
   huntName?: string;
   elapsedMs: number;
   trainerXpPerHour: number;

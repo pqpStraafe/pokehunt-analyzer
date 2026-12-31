@@ -58,6 +58,7 @@ import {
   analyzeCurrentTeamAndHunt,
   analyzeSingleHunt,
   computeHuntSessionPhysics,
+  syncUserCalibrationToCore,
 } from "./engine/simulator";
 import type {
   ActionableAdvice,
@@ -724,15 +725,39 @@ export function App() {
     currentSetupAnalysis,
   ]);
 
-  // Physical per-map self-calibration: learn ONLY from stable >=5m & >=80 kill sessions where move order isn't tanking DPS!
+  // Physical per-map self-calibration (v4.2.2):
+  // ONLY learns when the exact same hunt + team + buffs have been continuously stable >= 8 min,
+  // `sess.huntId === player.currentHuntId`, >= 120 kills, 0 faints, and move order isn't tanking DPS!
   const lastCalRecordedRef = useRef<Record<string, number>>({});
+  const stableSetupRef = useRef<{ sig: string; since: number }>({ sig: "", since: 0 });
   useEffect(() => {
-    if (player.source !== "live" || !player.currentHuntId || !player.liveSession) return;
+    if (player.source !== "live" || !player.currentHuntId) {
+      stableSetupRef.current = { sig: "", since: 0 };
+      return;
+    }
+    const setupSig = [
+      player.currentHuntId,
+      player.trainerLevel,
+      player.activeUid ?? "",
+      player.party.map((m) => `${m.uid}:${m.sp}:${m.lv}`).join(","),
+      player.premium ? "1" : "0",
+      player.xpScrollActive ? "1" : "0",
+      player.hudXpBonusPercent ?? 0,
+    ].join("|");
+    const now = Date.now();
+    if (stableSetupRef.current.sig !== setupSig) {
+      stableSetupRef.current = { sig: setupSig, since: now };
+      return;
+    }
     const sess = player.liveSession;
     if (
+      !sess ||
+      sess.huntId !== player.currentHuntId ||
       sess.isTrainerXp === false ||
-      sess.elapsedMs < 300_000 ||
-      sess.kills < 80 ||
+      sess.elapsedMs < 480_000 ||
+      now - stableSetupRef.current.since < 480_000 ||
+      sess.kills < 120 ||
+      sess.faints > 0 ||
       sess.trainerXpPerHour <= 0
     ) {
       return;
@@ -744,9 +769,8 @@ export function App() {
     ) {
       return;
     }
-    const now = Date.now();
     const lastAt = lastCalRecordedRef.current[player.currentHuntId] ?? 0;
-    if (now - lastAt < 120_000) return;
+    if (now - lastAt < 180_000) return;
 
     const activeIdx = Math.max(
       0,
@@ -770,15 +794,20 @@ export function App() {
         xpPerKillEff: phys.xpPerKillEff,
       })
     ) {
+      syncUserCalibrationToCore();
       lastCalRecordedRef.current[player.currentHuntId] = now;
       setCalRev((r) => r + 1);
     }
   }, [
     player.source,
     player.currentHuntId,
+    player.trainerLevel,
     player.liveSession,
     player.party,
     player.activeUid,
+    player.premium,
+    player.xpScrollActive,
+    player.hudXpBonusPercent,
     currentSetupAnalysis,
   ]);
 

@@ -1,4 +1,5 @@
 import type { PlacarCategory } from "./liveMetaTypes";
+import { HUNT_MAP } from "./pokehuntMath";
 import type {
   BallId,
   BallRule,
@@ -115,23 +116,67 @@ export interface RawLiveSnapshot {
   liveHuntOverrides?: Record<string, LiveHuntOverride> | null;
 }
 
-function parseLiveSession(raw: RawLiveSnapshot): LiveSessionStats | null {
+function normHuntKey(s: string): string {
+  return s
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .trim();
+}
+
+function sessionHuntMatchesCurrent(
+  sessionHunt: string | undefined | null,
+  currentHuntId: string | null | undefined
+): boolean {
+  if (!sessionHunt || !currentHuntId) return false;
+  if (sessionHunt === currentHuntId) return true;
+  const h = HUNT_MAP.get(currentHuntId);
+  if (!h) return false;
+  const sn = normHuntKey(sessionHunt);
+  return sn === normHuntKey(h.id) || sn === normHuntKey(h.name) || sn === normHuntKey(h.nameEn);
+}
+
+function parseLiveSession(
+  raw: RawLiveSnapshot,
+  currentHuntId: string | null | undefined
+): LiveSessionStats | null {
   const ds = raw.domSession;
   const run = raw.estaSessao?.run;
-  const hasRun = Boolean(run && typeof run.from === "number" && run.from > 0);
-  const runEnd = hasRun && run!.ate && run!.ate > 0 ? run!.ate : Date.now();
-  const runElapsedMs = hasRun ? Math.max(10_000, runEnd - run!.from!) : 0;
-  const runHrs = runElapsedMs > 0 ? runElapsedMs / 3_600_000 : 0;
+  const rawRunHunt = raw.estaSessao?.hunt;
+  // HARD GUARD (v4.2.2): NEVER merge stale `estaSessao` from a previous hunt onto a newly entered hunt!
+  const runHuntMatches =
+    !rawRunHunt || !currentHuntId
+      ? Boolean(rawRunHunt && currentHuntId && rawRunHunt === currentHuntId)
+      : sessionHuntMatchesCurrent(rawRunHunt, currentHuntId);
+  const hasRawRun = Boolean(run && typeof run.from === "number" && run.from > 0 && runHuntMatches);
+  const runEnd = hasRawRun && run!.ate && run!.ate > 0 ? run!.ate : Date.now();
+  const runElapsedMs = hasRawRun ? Math.max(10_000, runEnd - run!.from!) : 0;
+
+  // If DOM "Esta Sessão" clearly just reset (<3 min or <50% kills vs stale localStorage run), trust fresh DOM only!
+  const domFreshlyReset = Boolean(
+    ds &&
+      hasRawRun &&
+      ((ds.elapsedMs < 180_000 && runElapsedMs > Math.max(240_000, ds.elapsedMs * 2)) ||
+        (run?.kills && run.kills >= 20 && ds.kills < run.kills * 0.5))
+  );
+  const hasRun = hasRawRun && !domFreshlyReset;
+  const runHrs = hasRun && runElapsedMs > 0 ? runElapsedMs / 3_600_000 : 0;
   const runOakPerHour = hasRun && runHrs > 0 ? Math.round((run!.oak ?? 0) / runHrs) : undefined;
   const runSpendPerHour = hasRun && runHrs > 0 ? Math.round((run!.balls ?? 0) / runHrs) : undefined;
+  const verifiedHuntId =
+    currentHuntId && rawRunHunt && sessionHuntMatchesCurrent(rawRunHunt, currentHuntId) && !domFreshlyReset
+      ? currentHuntId
+      : undefined;
 
   if (ds && (ds.trainerXpPerHour > 0 || ds.kills > 0)) {
     const elapsedMs = hasRun ? Math.max(runElapsedMs, ds.elapsedMs) : ds.elapsedMs;
     const hrs = Math.max(1 / 60, elapsedMs / 3_600_000);
-    const throwsCount = Math.max(ds.throws, run?.throws ?? 0);
-    const caughtCount = Math.max(ds.caught, run?.caught ?? 0);
+    const throwsCount = hasRun ? Math.max(ds.throws, run?.throws ?? 0) : ds.throws;
+    const caughtCount = hasRun ? Math.max(ds.caught, run?.caught ?? 0) : ds.caught;
+    const killsCount = hasRun ? Math.max(ds.kills, run?.kills ?? 0) : ds.kills;
     return {
-      huntName: raw.estaSessao?.hunt,
+      huntId: verifiedHuntId,
+      huntName: hasRun ? rawRunHunt : undefined,
       elapsedMs,
       trainerXpPerHour: ds.trainerXpPerHour,
       isTrainerXp: ds.isTrainerXp,
@@ -139,12 +184,12 @@ function parseLiveSession(raw: RawLiveSnapshot): LiveSessionStats | null {
       oakPerHour: runOakPerHour,
       spendPerHour: runSpendPerHour,
       catchRatePct: throwsCount > 0 ? Math.round((caughtCount / throwsCount) * 1000) / 10 : undefined,
-      kills: Math.max(ds.kills, run?.kills ?? 0),
-      killsPerHour: Math.round(Math.max(ds.kills, run?.kills ?? 0) / hrs),
-      faints: Math.max(ds.faints, run?.down ?? 0),
+      kills: killsCount,
+      killsPerHour: Math.round(killsCount / hrs),
+      faints: hasRun ? Math.max(ds.faints, run?.down ?? 0) : ds.faints,
       caught: caughtCount,
       throws: throwsCount,
-      shiny: Math.max(ds.shiny ?? 0, run?.shiny ?? 0),
+      shiny: hasRun ? Math.max(ds.shiny ?? 0, run?.shiny ?? 0) : ds.shiny ?? 0,
     };
   }
 
@@ -156,7 +201,8 @@ function parseLiveSession(raw: RawLiveSnapshot): LiveSessionStats | null {
     const throwsCount = run.throws ?? 0;
     const caughtCount = run.caught ?? 0;
     return {
-      huntName: raw.estaSessao?.hunt,
+      huntId: verifiedHuntId,
+      huntName: rawRunHunt,
       elapsedMs: runElapsedMs,
       trainerXpPerHour: Math.round(txp / runHrs),
       isTrainerXp: true,
@@ -302,7 +348,7 @@ export function normalizeRawSnapshot(raw: RawLiveSnapshot, prev?: PlayerState): 
 
   // Prevent stale liveSession after leaving or switching hunts
   const huntChanged = prevLive !== undefined && currentHuntId !== prevLive.currentHuntId;
-  const parsedSession = parseLiveSession(raw);
+  const parsedSession = parseLiveSession(raw, currentHuntId);
   const liveSession =
     currentHuntId === null
       ? null

@@ -2,7 +2,7 @@
 // Learns each map's hidden walking rhythm (walkSecBetweenPacks) from real sessions (>=3 min) OR manual
 // "Acertar com o jogo" inputs so ONE session calibrates that hunt for EVERY OTHER TEAM you test on it!
 
-const STORAGE_KEY = "pokehunt_analyzer_calibration_v4";
+const STORAGE_KEY = "pokehunt_analyzer_calibration_v5";
 const MAX_ENTRIES = 80;
 const TTL_MS = 30 * 86_400_000; // 30 days
 
@@ -126,15 +126,15 @@ function solvePhysicalWalkSec(params: {
   if (!Number.isFinite(realKph) || realKph < 60 || realKph > 6000) return undefined;
   const realSecPerPack = (3600 / realKph) * packAvg;
   const impliedFastWalk = (realSecPerPack - fightSecPerPack - (bossSecPerPack ?? 0)) / walkStepMult;
-  if (!Number.isFinite(impliedFastWalk) || impliedFastWalk < 2.2 || impliedFastWalk > 22) {
+  if (!Number.isFinite(impliedFastWalk) || impliedFastWalk < 2.5 || impliedFastWalk > 20) {
     return undefined;
   }
   return Math.round(impliedFastWalk * 100) / 100;
 }
 
 /**
- * Records a verified live session observation (`>= 3 min`, `>= 40 kills`, trainer XP/h active).
- * Automatically learns the map's physical walking rhythm so ALL teams on that map benefit!
+ * Records a verified live session observation (`>= 8 min`, `>= 120 kills`, trainer XP/h active,
+ * physically valid walk time). Automatically learns the map's walking rhythm so ALL teams benefit!
  */
 export function recordLiveHuntSample(params: {
   huntId: string;
@@ -150,16 +150,20 @@ export function recordLiveHuntSample(params: {
   xpPerKillEff?: number;
 }): boolean {
   const { huntId, leadSp, elapsedMinutes, kills, realXpPerHour, projectedXpPerHour } = params;
-  // Require >= 5 min & >= 80 kills (matches HuntDex TODOS.min = 5) so short/noisy sessions never poison calibration!
-  if (!huntId || elapsedMinutes < 5 || kills < 80) return false;
+  // Require >= 8 min & >= 120 kills + tight physical ratio [0.72, 1.32] so stale/noisy sessions NEVER poison maps!
+  if (!huntId || elapsedMinutes < 8 || kills < 120) return false;
   if (realXpPerHour <= 0 || projectedXpPerHour <= 0) return false;
   const rawRatio = realXpPerHour / projectedXpPerHour;
-  if (!Number.isFinite(rawRatio) || rawRatio < 0.45 || rawRatio > 1.85) return false;
+  if (!Number.isFinite(rawRatio) || rawRatio < 0.72 || rawRatio > 1.32) return false;
+
+  // HARD PHYSICS GUARD (v4.2.2): NEVER save an auto-calibration if physical walk time cannot be solved!
+  const solvedWalk = solvePhysicalWalkSec(params);
+  if (solvedWalk === undefined) return false;
 
   const map = { ...loadStore() };
   const prev = map[huntId];
-  // Never overwrite a fresh manual calibration with a tiny auto sample
-  if (prev?.source === "manual" && elapsedMinutes < 8) return false;
+  // Never overwrite a manual calibration with an automatic sample
+  if (prev?.source === "manual") return false;
 
   const clampedMins = Math.min(45, elapsedMinutes);
   const alpha = prev ? Math.min(0.45, clampedMins / (prev.totalMinutes + clampedMins + 6)) : 1;
@@ -168,13 +172,10 @@ export function recordLiveHuntSample(params: {
     ? Math.min(240, Math.round(prev.totalMinutes * 0.85 + clampedMins))
     : Math.round(clampedMins);
 
-  const solvedWalk = solvePhysicalWalkSec(params);
   const nextWalk =
-    solvedWalk !== undefined
-      ? prev?.learnedWalkSecPerPack !== undefined
-        ? Math.round((prev.learnedWalkSecPerPack * (1 - alpha) + solvedWalk * alpha) * 100) / 100
-        : solvedWalk
-      : prev?.learnedWalkSecPerPack;
+    prev?.learnedWalkSecPerPack !== undefined
+      ? Math.round((prev.learnedWalkSecPerPack * (1 - alpha) + solvedWalk * alpha) * 100) / 100
+      : solvedWalk;
 
   map[huntId] = {
     huntId,

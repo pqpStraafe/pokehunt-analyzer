@@ -1,7 +1,7 @@
 import { isRunningInExtension } from "./liveBridge";
 
 export const APP_VERSION: string =
-  typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "4.2.1";
+  typeof __APP_VERSION__ !== "undefined" ? __APP_VERSION__ : "4.2.2";
 
 export const REPO_SLUG: string =
   typeof __REPO_SLUG__ !== "undefined" ? __REPO_SLUG__ : "";

@@ -331,25 +331,20 @@ export function simulateTeamOnHunt(
   const trainerLv = overrideTrainerLv ?? player.trainerLevel;
   const synergy = evaluateTeamSynergies(party, activeIndex);
 
-  // Local user live calibration adjustment (when live mode has a fresh manual/auto override not yet in base map)
+  // Local user live calibration adjustment (strictly physical walk-time scaling — NEVER a blind factor multiplier!)
   const cal = player.source === "live" && overrideTrainerLv == null ? getHuntCalibration(liveHunt.id) : null;
   let trainerXpPerHour = r.treinador;
   let rawXpPerHour = r.rawXpPerHour;
   let pokemonXpPerHour = r.ritmo;
   let killsPerHour = r.abates;
 
-  if (cal && !cal.learnedWalkSecPerPack) {
-    trainerXpPerHour *= cal.factor;
-    rawXpPerHour *= cal.factor;
-    pokemonXpPerHour *= cal.factor;
-    killsPerHour *= cal.factor;
-  } else if (cal?.learnedWalkSecPerPack && h.fonte === "media") {
-    // Re-scale kph smoothly using the user's physically back-solved walk gap
+  if (cal?.learnedWalkSecPerPack && (h.fonte === "media" || cal.source === "manual")) {
+    // Re-scale kph cleanly using the user's physically back-solved walk gap
     const stepMult = r.passo / 100;
     const baseSecPerPack = h.vao * stepMult + r.luta * h.bando;
     const calSecPerPack = cal.learnedWalkSecPerPack * stepMult + r.luta * h.bando;
     if (calSecPerPack > 1 && baseSecPerPack > 1) {
-      const kScale = Math.max(0.65, Math.min(1.5, baseSecPerPack / calSecPerPack));
+      const kScale = Math.max(0.75, Math.min(1.30, baseSecPerPack / calSecPerPack));
       trainerXpPerHour *= kScale;
       rawXpPerHour *= kScale;
       pokemonXpPerHour *= kScale;
