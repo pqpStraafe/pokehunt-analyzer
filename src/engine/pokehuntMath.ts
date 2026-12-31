@@ -203,21 +203,64 @@ const TIER_CUT_A = TIER_CUT_S - 1 / 256;
 const TIER_CUT_B = TIER_CUT_A - 1 / 16;
 const TIER_CUT_C = TIER_CUT_B - 1 / 4;
 
-export function tierOf(mon: PokeMon): PokemonTier {
-  if (mon.tr) return mon.tr;
-  if (mon.tier) return mon.tier;
-  if (!mon.iv || mon.iv.length !== 6) return "C";
-  const sum = mon.iv.reduce((a, b) => a + b, 0);
+export function calcIvQuantile(
+  iv: readonly number[] | undefined,
+  tb?: number
+): number | null {
+  if (!iv || iv.length !== 6) return null;
+  const sum = iv.reduce((a, b) => a + b, 0);
   const clamped = Math.max(0, Math.min(186, Math.round(sum)));
   const prev = clamped > 0 ? IV_DIST_CDF[clamped - 1] : 0;
   const curr = IV_DIST_CDF[clamped];
-  const tbFrac = ((mon.tb ?? 32768) + 0.5) / 65536;
-  const quantile = prev + (curr - prev) * tbFrac;
+  const tbFrac = ((tb ?? 32768) + 0.5) / 65536;
+  return prev + (curr - prev) * tbFrac;
+}
+
+export function tierOf(mon: PokeMon): PokemonTier {
+  if (mon.tr) return mon.tr;
+  if (mon.tier) return mon.tier;
+  const quantile = calcIvQuantile(mon.iv, mon.tb);
+  if (quantile === null) return "C";
   if (quantile >= TIER_CUT_S) return "S";
   if (quantile >= TIER_CUT_A) return "A";
   if (quantile >= TIER_CUT_B) return "B";
   if (quantile >= TIER_CUT_C) return "C";
   return "D";
+}
+
+// Exact PokéHunt badge-gate table (`Vk` / `gp` in chunk-ROYBPCOJ.js):
+// Hunts of level L require the highest Gym Badge with `recLv <= L && recLv < 100`.
+export const BADGE_GATES = [
+  { id: "pewter", leader: "Brock", city: "Pewter", recLv: 20 },
+  { id: "cerulean", leader: "Misty", city: "Cerulean", recLv: 30 },
+  { id: "vermilion", leader: "Lt. Surge", city: "Vermilion", recLv: 40 },
+  { id: "celadon", leader: "Erika", city: "Celadon", recLv: 50 },
+  { id: "fuchsia", leader: "Koga", city: "Fuchsia", recLv: 60 },
+  { id: "saffron", leader: "Sabrina", city: "Saffron", recLv: 70 },
+  { id: "cinnabar", leader: "Blaine", city: "Cinnabar", recLv: 90 },
+] as const;
+
+export function getRequiredBadgeForHunt(
+  huntLv: number,
+  badgeIds: readonly string[],
+  badgeCount = 0,
+  isLive = false
+): { id: string; leader: string; city: string; recLv: number } | null {
+  let req: (typeof BADGE_GATES)[number] | null = null;
+  for (const g of BADGE_GATES) {
+    if (g.recLv <= huntLv) req = g;
+  }
+  if (!req) return null;
+
+  // Use authoritative `badgeIds` when available; gracefully infer from numeric `badges` on legacy/demo snapshots
+  if (badgeIds.length > 0) {
+    return badgeIds.includes(req.id) ? null : { ...req };
+  }
+  if (badgeCount > 0) {
+    const reqIdx = BADGE_GATES.findIndex((g) => g.id === req!.id);
+    return badgeCount > reqIdx ? null : { ...req };
+  }
+  return isLive ? { ...req } : null;
 }
 
 export function ivPercent(mon: PokeMon): number {

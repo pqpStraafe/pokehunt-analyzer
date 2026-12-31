@@ -57,6 +57,16 @@ export interface MoveData {
 export interface HuntSpawn {
   sp: string;
   weight: number;
+  isRare?: boolean;
+}
+
+export interface LiveHuntOverride {
+  id: string;
+  name?: string;
+  level?: number;
+  species: string[];
+  rare?: string | null;
+  disabled?: boolean;
 }
 
 export interface HuntData {
@@ -276,6 +286,7 @@ export interface PlayerState {
   dsBest?: number;
   listedUids?: number[];
   offlineHuntId?: string | null;
+  liveHuntOverrides?: Record<string, LiveHuntOverride>;
   updatedAt: number;
 }
 
@@ -315,6 +326,7 @@ export interface BenchContribution {
   reasons: string[];
   reasonText: string;
   isLowLevel: boolean;
+  isRespawnCapped?: boolean;
   upgradeHint: string | null;
 }
 
@@ -369,6 +381,10 @@ export interface HuntAnalysis {
   fightSecPerKill: number;
   risk: RiskLevel;
   riskScore: number;
+  respawnCapped?: boolean;
+  lockedByBadge?: { id: string; leader: string; city: string; recLv: number } | null;
+  calibratedMinutes?: number;
+  calibratedRatio?: number;
   wildLevelRange: [number, number];
   levelDelta: number;
   synergy: TeamSynergySummary;

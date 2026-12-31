@@ -13,6 +13,7 @@ import {
   Zap,
 } from "lucide-react";
 import { parseImportedState } from "../engine/liveBridge";
+import { clearCalibrationMemory, getCalibrationSummary } from "../engine/liveCalibration";
 import {
   APP_VERSION,
   getInstallChannel,
@@ -52,6 +53,7 @@ export const ConnectModal: React.FC<Props> = ({
   const [copiedShare, setCopiedShare] = useState(false);
   const [copiedInvite, setCopiedInvite] = useState(false);
   const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [calSummary, setCalSummary] = useState(() => getCalibrationSummary());
   const copyTimerRef = useRef<number | null>(null);
   const shareTimerRef = useRef<number | null>(null);
   const inviteTimerRef = useRef<number | null>(null);
@@ -63,7 +65,9 @@ export const ConnectModal: React.FC<Props> = ({
   const channel = getInstallChannel();
 
   useEffect(() => {
-    if (!open) {
+    if (open) {
+      setCalSummary(getCalibrationSummary());
+    } else {
       setJsonText("");
       setError(null);
       setCopied(false);
@@ -379,6 +383,19 @@ export const ConnectModal: React.FC<Props> = ({
             </div>
 
             <div className="flex items-center gap-3">
+              {calSummary.huntsCount > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    clearCalibrationMemory();
+                    setCalSummary({ huntsCount: 0, totalMinutes: 0 });
+                  }}
+                  title="Apaga a memória local de calibração salva apenas neste navegador"
+                  className="text-xs font-semibold text-teal-700 hover:text-rose-600"
+                >
+                  Limpar calibração ({calSummary.huntsCount} caç. · {calSummary.totalMinutes}m)
+                </button>
+              )}
               {inExt && player.source !== "live" && (
                 <button
                   onClick={() => {

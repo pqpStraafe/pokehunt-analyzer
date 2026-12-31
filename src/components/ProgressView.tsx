@@ -15,10 +15,13 @@ import {
 } from "../engine/battleSim";
 import {
   DB,
+  PASSIVE_SHORT_PT,
   TYPE_PT,
   formatMonLabel,
+  getPokemonMoves,
   getSpecies,
   getSpriteUrl,
+  rawTypeEffectiveness,
   tierOf,
 } from "../engine/pokehuntMath";
 import {
@@ -29,7 +32,7 @@ import {
   evaluateGyms,
   evaluateTrainerTree,
 } from "../engine/progression";
-import type { PlayerState } from "../engine/types";
+import type { PlayerState, PokeMon } from "../engine/types";
 import { TIER_COLORS, formatDec, formatInt, getTypeTheme } from "../utils/format";
 import { TypeWatermark } from "./TypeWatermark";
 
@@ -48,6 +51,48 @@ function gymUnlockedHuntsRange(gymId: string, recLv: number): string {
   const minLv = Math.min(...unlocked.map((h) => h.listLv));
   const maxLv = Math.max(...unlocked.map((h) => h.listLv));
   return `caçadas ${minLv} a ${maxLv}`;
+}
+
+const ALL_ATK_TYPES = Object.keys(TYPE_PT);
+
+function summarizeFoeProfile(spId: string, lv: number) {
+  const sp = getSpecies(spId);
+  const moves = getPokemonMoves({ uid: -1, sp: spId, lv })
+    .filter((m) => m.id !== "tackle")
+    .slice(0, 4);
+  const weaknesses: { type: string; mult: number }[] = [];
+  for (const atkType of ALL_ATK_TYPES) {
+    const mult = rawTypeEffectiveness(atkType, sp.types);
+    if (mult >= 2) weaknesses.push({ type: atkType, mult });
+  }
+  weaknesses.sort((a, b) => b.mult - a.mult);
+  const passiveLabel = sp.passive
+    ? `${PASSIVE_SHORT_PT[sp.passive.k] ?? sp.passive.k}${sp.passive.v > 0 ? ` +${Math.round(sp.passive.v * 100)}%` : ""}`
+    : null;
+  return { sp, moves, weaknesses: weaknesses.slice(0, 4), passiveLabel };
+}
+
+function summarizeCounterTargets(
+  mon: PokeMon,
+  foes: readonly { sp: string; lv: number }[]
+): { label: string; maxMult: number } | null {
+  const moves = getPokemonMoves(mon).filter((m) => m.id !== "tackle");
+  if (moves.length === 0) return null;
+  const hits: { name: string; mult: number }[] = [];
+  for (const foe of foes) {
+    const fSp = getSpecies(foe.sp);
+    let best = 0;
+    for (const m of moves) {
+      const mult = rawTypeEffectiveness(m.type, fSp.types);
+      if (mult > best) best = mult;
+    }
+    if (best >= 2) hits.push({ name: fSp.name, mult: best });
+  }
+  if (hits.length === 0) return null;
+  hits.sort((a, b) => b.mult - a.mult);
+  const maxMult = hits[0].mult;
+  const names = Array.from(new Set(hits.map((h) => h.name))).slice(0, 3);
+  return { label: `${maxMult}× contra ${names.join(", ")}`, maxMult };
 }
 
 export const ProgressView: React.FC<Props> = ({ player }) => {
@@ -274,35 +319,80 @@ export const ProgressView: React.FC<Props> = ({ player }) => {
 
                 {/* Card Body: Leader Team + 300-Battle Win Rate + Exact Order */}
                 <div className="space-y-4 p-5">
-                  {/* Leader Team */}
+                  {/* Leader Team — "o que cada um dele faz" (moves, passives & 2x/4x duel weaknesses!) */}
                   <div>
                     <div className="text-xs font-extrabold text-slate-700">
-                      Time de {activeGym.gym.leader}
+                      Time de {activeGym.gym.leader} — o que cada um dele faz
                     </div>
-                    <div className="mt-2 space-y-1.5">
+                    <div className="mt-2 space-y-2">
                       {activeGym.gym.team.map((foe, idx) => {
-                        const fSp = getSpecies(foe.sp);
+                        const prof = summarizeFoeProfile(foe.sp, foe.lv);
+                        const fSp = prof.sp;
                         const fTheme = getTypeTheme(fSp.types[0]);
                         return (
                           <div
                             key={`${foe.sp}-${idx}`}
-                            className="flex items-center gap-2.5 text-xs"
+                            className="rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-2 text-xs"
                           >
-                            <span
-                              className="inline-flex w-20 shrink-0 items-center justify-center rounded-full px-2 py-0.5 text-[10px] font-extrabold"
-                              style={{ backgroundColor: fTheme.cardBg, color: fTheme.cardText }}
-                            >
-                              {TYPE_PT[fSp.types[0]] ?? fSp.types[0]}
-                            </span>
-                            <img
-                              src={getSpriteUrl(foe.sp)}
-                              alt={fSp.name}
-                              className="pixel-sprite h-7 w-7 shrink-0 object-contain"
-                            />
-                            <span className="font-bold text-slate-900">
-                              {fSp.name}, nível {foe.lv}, {foe.tier}
-                              {foe.fu ? ` (+${foe.fu})` : ""}
-                            </span>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <div className="flex flex-wrap items-center gap-2">
+                                <span
+                                  className="inline-flex w-20 shrink-0 items-center justify-center rounded-full px-2 py-0.5 text-[10px] font-extrabold"
+                                  style={{ backgroundColor: fTheme.cardBg, color: fTheme.cardText }}
+                                >
+                                  {fSp.types.map((t) => TYPE_PT[t] ?? t).join("/")}
+                                </span>
+                                <img
+                                  src={getSpriteUrl(foe.sp)}
+                                  alt={fSp.name}
+                                  className="pixel-sprite h-7 w-7 shrink-0 object-contain"
+                                />
+                                <span className="font-bold text-slate-900">
+                                  {fSp.name}, nível {foe.lv}, {foe.tier}
+                                  {foe.fu ? ` (+${foe.fu})` : ""}
+                                </span>
+                                {prof.passiveLabel && (
+                                  <span className="rounded bg-slate-200/80 px-1.5 py-0.5 text-[10px] font-bold text-slate-700">
+                                    Passiva: {prof.passiveLabel}
+                                  </span>
+                                )}
+                              </div>
+                              {prof.weaknesses.length > 0 && (
+                                <div className="flex flex-wrap items-center gap-1 text-[10px]">
+                                  <span className="font-bold text-slate-500">Fraco a:</span>
+                                  {prof.weaknesses.map((w) => {
+                                    const wt = getTypeTheme(w.type);
+                                    return (
+                                      <span
+                                        key={w.type}
+                                        style={{ backgroundColor: wt.badgeBg, color: wt.badgeText }}
+                                        className="rounded px-1.5 py-0.5 font-extrabold"
+                                      >
+                                        {TYPE_PT[w.type] ?? w.type} {w.mult}×
+                                      </span>
+                                    );
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                            {prof.moves.length > 0 && (
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1 text-[10px] text-slate-600">
+                                <span className="font-bold text-slate-400">Golpes:</span>
+                                {prof.moves.map((m) => {
+                                  const mt = getTypeTheme(m.type);
+                                  return (
+                                    <span
+                                      key={m.id}
+                                      style={{ backgroundColor: mt.badgeBg, color: mt.badgeText }}
+                                      className="rounded-md px-1.5 py-0.5 font-bold"
+                                      title={`${m.en} · ${TYPE_PT[m.type] ?? m.type} · Poder ${m.power}${m.isPhysical ? " (Físico)" : " (Especial)"}`}
+                                    >
+                                      {m.en} ({m.power})
+                                    </span>
+                                  );
+                                })}
+                              </div>
+                            )}
                           </div>
                         );
                       })}
@@ -339,12 +429,13 @@ export const ProgressView: React.FC<Props> = ({ player }) => {
                         const sp = getSpecies(mon.sp);
                         const th = getTypeTheme(sp.types[0]);
                         const effLv = Math.min(100, player.trainerLevel, mon.lv);
+                        const counter = summarizeCounterTargets(mon, activeGym.gym.team);
                         return (
                           <div
                             key={mon.uid}
-                            className="flex items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-1.5 text-xs"
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-100 bg-slate-50/70 px-3 py-1.5 text-xs"
                           >
-                            <div className="flex items-center gap-2.5">
+                            <div className="flex flex-wrap items-center gap-2.5">
                               <span className="w-4 text-[11px] font-black text-slate-400">
                                 {idx + 1}.
                               </span>
@@ -364,6 +455,11 @@ export const ProgressView: React.FC<Props> = ({ player }) => {
                                 {effLv < mon.lv ? ` (real ${mon.lv})` : ""}, {tierOf(mon)}
                                 {(mon.fu ?? 0) > 0 ? ` · +${mon.fu}` : ""}
                               </span>
+                              {counter && (
+                                <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-extrabold text-emerald-800">
+                                  ⚡ {counter.label}
+                                </span>
+                              )}
                             </div>
                             <span
                               className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${TIER_COLORS[tierOf(mon)]}`}
@@ -461,6 +557,46 @@ export const ProgressView: React.FC<Props> = ({ player }) => {
                             .join(" → ")}
                         </div>
                       )}
+
+                      <details className="text-[11px] text-slate-600">
+                        <summary className="cursor-pointer font-bold text-blue-700 hover:underline">
+                          Ver o que cada um dele faz (golpes e fraquezas)
+                        </summary>
+                        <div className="mt-1.5 space-y-1.5 rounded-lg border border-slate-200/80 bg-white p-2">
+                          {c.challenger.team.map((t, ti) => {
+                            const prof = summarizeFoeProfile(t.sp, t.lv);
+                            return (
+                              <div key={`${t.sp}-${ti}`} className="text-[10px]">
+                                <div className="flex flex-wrap items-center gap-1">
+                                  <strong className="text-slate-900">
+                                    {prof.sp.name} Nv {t.lv}
+                                  </strong>
+                                  <span className="text-slate-400">
+                                    ({prof.sp.types.map((tp) => TYPE_PT[tp] ?? tp).join("/")})
+                                  </span>
+                                  {prof.weaknesses.length > 0 && (
+                                    <span className="text-rose-700 font-bold">
+                                      · Fraco a:{" "}
+                                      {prof.weaknesses
+                                        .slice(0, 3)
+                                        .map((w) => `${TYPE_PT[w.type] ?? w.type}${w.mult === 4 ? " 4×" : ""}`)
+                                        .join(", ")}
+                                    </span>
+                                  )}
+                                </div>
+                                {prof.moves.length > 0 && (
+                                  <div className="text-slate-500">
+                                    Golpes:{" "}
+                                    {prof.moves
+                                      .map((m) => `${m.en} (${TYPE_PT[m.type] ?? m.type})`)
+                                      .join(", ")}
+                                  </div>
+                                )}
+                              </div>
+                            );
+                          })}
+                        </div>
+                      </details>
                     </div>
                   );
                 })}

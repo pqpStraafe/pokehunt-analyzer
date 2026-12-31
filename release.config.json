@@ -1,10 +1,12 @@
 {
   "repo": "pqpStraafe/pokehunt-analyzer",
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
-  "minBridgeVersion": "3.4.0",
+  "minBridgeVersion": "3.5.0",
   "changelog": [
-    "100% Somente Leitura (Sem Automação — 100% dentro das regras do PokéHunt): removidos TODOS os envios no WebSocket (zero ws.send / zero ações automáticas no jogo)",
-    "Mantidas todas as análises ao vivo em tempo real: Melhor Caçada + Pokémon Fixo ('Em campo'), Nota 0–10 + Radar Hexagonal, Tier List por Nível (4 tiers), Simulador de 300 lutas (Ginásios, Desafiantes e Liga Kanto), Análise passiva do Mercado, Plano Turbo XP e receitas detalhadas de Golpes, Poções e Pokébolas",
-    "Atualização obrigatória do script Tampermonkey (minBridgeVersion 3.4.0) para garantir que todos os usuários migrem para o bridge 100% passivo"
+    "Motor de Comps Turbo XP: padrão agora usa 'Banco: Máx XP (Sinergia)' (no banco o Pokémon nunca apanha e dá 100% da passiva/sinergia em qualquer nível!), sementes híbridas (Psíquico XP + Tipo do Titular + Veloz), detecção de 'sobra dano' (cap de respawn), spawns ao vivo do servidor (S2C hunt-catalog + raros ★), trava exata de insígnias e autocalibração 100% local no navegador a partir das suas sessões reais!",
+    "Comparação 'Ver o meu de agora' + horário exato do próximo nível (ex: 6 h 23 · às 23:35 · faltam 929,9 mil XP), fila visual dos 6 Pokémon do seu time ao vivo e busca inteligente de caçadas por rota, Pokémon ou tipo em português (ex: psiquico, neve, agua, terrestre)",
+    "Capturas ao Vivo + Raridade de IV: lê passivamente cada arremesso, mostra raridade exata ('1 em N nasce assim' / 'top X%'), Nota 0–10 e aviso instantâneo ('🏆 Novo melhor', '🔀 Útil p/ Fusão' ou 'Já tem igual ou melhor')",
+    "Mercado Multipágina + Ordenação & Comparação: junta automaticamente todas as páginas que você abrir, ordena por Nota / Menor Preço / Custo-Benefício / Pechincha e compara cada anúncio contra o seu melhor Pokémon",
+    "Tipo do Dia Exato (1 ou 2 tipos nos dias de tipo raro, +25% XP Pokémon) + Detalhes Táticos em Ginásios e Desafiantes ('o que cada um dele faz': golpes, passivas e fraquezas 2×/4×) — tudo 100% grátis e 100% somente leitura (zero ws.send)!"
   ]
 }

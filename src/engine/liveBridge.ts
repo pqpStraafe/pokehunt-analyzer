@@ -6,6 +6,7 @@ import type {
   EqRule,
   EvolutionStoneKey,
   EvolutionStoneMap,
+  LiveHuntOverride,
   LiveSessionStats,
   PlayerState,
   PokeMon,
@@ -111,6 +112,7 @@ export interface RawLiveSnapshot {
   trainerName?: string | null;
   trainerLevel?: number | null;
   xphTabela?: Record<string, number> | null;
+  liveHuntOverrides?: Record<string, LiveHuntOverride> | null;
 }
 
 function parseLiveSession(raw: RawLiveSnapshot): LiveSessionStats | null {
@@ -371,6 +373,10 @@ export function normalizeRawSnapshot(raw: RawLiveSnapshot, prev?: PlayerState): 
     dsBest: typeof ps?.dsBest === "number" ? ps.dsBest : prevLive?.dsBest,
     listedUids,
     offlineHuntId: ps?.fora !== undefined ? ps.fora : prevLive?.offlineHuntId ?? null,
+    liveHuntOverrides:
+      raw.liveHuntOverrides && Object.keys(raw.liveHuntOverrides).length > 0
+        ? raw.liveHuntOverrides
+        : prevLive?.liveHuntOverrides,
     updatedAt: Date.now(),
   };
 }

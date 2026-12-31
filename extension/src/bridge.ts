@@ -13,6 +13,7 @@ const S2C: Record<number, string> = {
   30: "experience-gain",
   39: "highscores",
   41: "hunt-analyzer-update",
+  42: "hunt-catalog",
   54: "instance-enter",
   55: "inventory-delta",
   74: "player-inventory",
@@ -51,10 +52,12 @@ const PASSIVE_POKE_EVENTS = new Set([
   "market-log",
   "rank",
   "desafio",
+  "throw",
 ]);
 
 const MAX_MARKET_BUCKETS = 60;
-const MAX_MARKET_ROWS = 25;
+const MAX_MARKET_ROWS = 120;
+const MAX_CAPTURES = 100;
 
 const decoder = new TextDecoder();
 
@@ -220,6 +223,18 @@ interface MetaStore {
   glRank: Record<string, unknown> | null;
   events: Record<string, unknown> | null;
   marketBuckets: Record<string, Record<string, unknown>>;
+  captures: Record<string, unknown>[];
+  liveHuntCatalog: Record<
+    string,
+    {
+      id: string;
+      name?: string;
+      level?: number;
+      species: string[];
+      rare?: string | null;
+      disabled?: boolean;
+    }
+  >;
 }
 
 interface LiveStateStore {
@@ -278,6 +293,8 @@ const store: LiveStateStore = {
     glRank: null,
     events: null,
     marketBuckets: {},
+    captures: [],
+    liveHuntCatalog: {},
   },
 };
 
@@ -702,6 +719,8 @@ function emitSnapshotNow() {
         trainerName: readHudTrainerName(),
         trainerLevel: store.trainerLevel,
         xphTabela,
+        liveHuntOverrides:
+          Object.keys(store.meta.liveHuntCatalog).length > 0 ? store.meta.liveHuntCatalog : undefined,
       },
     },
     "*"
@@ -735,6 +754,9 @@ function flushAllMetaIfOpen() {
   if (store.meta.events) emitMetaUpdate("events", store.meta.events);
   if (Object.keys(store.meta.marketBuckets).length > 0) {
     emitMetaUpdate("marketBuckets", store.meta.marketBuckets);
+  }
+  if (store.meta.captures.length > 0) {
+    emitMetaUpdate("captures", store.meta.captures);
   }
 }
 
@@ -986,17 +1008,46 @@ function handlePokeEvent(evObj: Record<string, unknown>) {
       updatedAt: now,
     };
     emitMetaUpdate("events", store.meta.events);
+  } else if (kind === "throw") {
+    const sp = typeof evObj.sp === "string" && evObj.sp ? evObj.sp : null;
+    if (!sp) return;
+    const ivArr =
+      Array.isArray(evObj.iv) && evObj.iv.length === 6 && evObj.iv.every((n) => typeof n === "number")
+        ? (evObj.iv as number[])
+        : undefined;
+    const caught = evObj.caught === true;
+    const rec = {
+      id: `${now}_${typeof evObj.offerId === "number" ? evObj.offerId : Math.random().toString(36).slice(2, 7)}`,
+      at: now,
+      sp,
+      ball: typeof evObj.ball === "string" ? evObj.ball : "free",
+      chance: typeof evObj.chance === "number" ? evObj.chance : 0,
+      caught,
+      shiny: Boolean(evObj.shiny),
+      iv: ivArr,
+      tb: typeof evObj.tb === "number" ? evObj.tb : undefined,
+      tier: caught && ivArr ? inferTier(ivArr, evObj.tb, evObj.tr) : undefined,
+      auto: Boolean(evObj.auto),
+      huntId: store.currentHuntId,
+    };
+    store.meta.captures.unshift(rec);
+    if (store.meta.captures.length > MAX_CAPTURES) {
+      store.meta.captures.length = MAX_CAPTURES;
+    }
+    emitMetaUpdate("captureEvent", rec);
   } else if (kind === "market") {
     const q = (evObj.q && typeof evObj.q === "object" ? evObj.q : {}) as Record<string, unknown>;
     const sp = typeof q.sp === "string" ? q.sp : "";
     const shiny = Boolean(q.shiny);
     const tier = typeof q.tier === "string" && q.tier ? q.tier : null;
     const cur = q.cur === "coin" ? "coin" : "gold";
+    const rawPage = q.page ?? q.p ?? q.off ?? evObj.page ?? evObj.p ?? evObj.off;
+    const pageNum = typeof rawPage === "number" && Number.isFinite(rawPage) ? rawPage : 0;
     // Store generic market browse pages in a single dedicated `__browse__` slot without polluting species quote LRU!
     const key = sp ? `${sp}|${shiny ? 1 : 0}|${tier ?? ""}|${cur}` : `__browse__|${cur}`;
 
     const rawRows = Array.isArray(evObj.rows) ? evObj.rows : [];
-    const compactRows = [];
+    const incomingRows: Record<string, unknown>[] = [];
     for (const r of rawRows) {
       if (!r || typeof r !== "object") continue;
       const row = r as Record<string, unknown>;
@@ -1008,7 +1059,7 @@ function handlePokeEvent(evObj: Record<string, unknown>) {
           ? (row.iv as number[])
           : undefined;
       const ivSum = ivArr ? ivArr.reduce((a, b) => a + b, 0) : undefined;
-      compactRows.push({
+      incomingRows.push({
         id: row.id,
         sp: row.sp,
         lv: typeof row.lv === "number" ? row.lv : 1,
@@ -1024,8 +1075,34 @@ function handlePokeEvent(evObj: Record<string, unknown>) {
         mine: Boolean(row.mine),
         held: Boolean(row.held),
       });
-      if (compactRows.length >= MAX_MARKET_ROWS) break;
     }
+
+    // Multi-page accumulator: merge listings across pages for the same query within 20 minutes!
+    const existing = store.meta.marketBuckets[key];
+    const canMerge =
+      Boolean(existing) &&
+      now - Number(existing?.fetchedAt ?? 0) < 20 * 60_000 &&
+      Array.isArray(existing?.rows);
+    const mergedMap = new Map<unknown, Record<string, unknown>>();
+    if (canMerge) {
+      for (const prevRow of existing.rows as Record<string, unknown>[]) {
+        if (prevRow && prevRow.id !== undefined) mergedMap.set(prevRow.id, prevRow);
+      }
+    }
+    const prevCount = mergedMap.size;
+    for (const row of incomingRows) {
+      if (row.id !== undefined) mergedMap.set(row.id, row);
+    }
+    const compactRows = Array.from(mergedMap.values()).slice(0, MAX_MARKET_ROWS);
+    const prevPages =
+      canMerge && Array.isArray(existing?.pageNums) ? (existing.pageNums as number[]) : [];
+    const pageNums = Array.from(new Set([...prevPages, pageNum]));
+    const prevPagesSeen = canMerge && typeof existing?.pagesSeen === "number" ? existing.pagesSeen : 0;
+    const addedNewRows = canMerge && mergedMap.size > prevCount;
+    const pagesSeen = Math.max(
+      pageNums.length,
+      addedNewRows ? prevPagesSeen + 1 : Math.max(1, prevPagesSeen)
+    );
 
     const histRaw = evObj.hist && typeof evObj.hist === "object" ? (evObj.hist as Record<string, unknown>) : null;
     const hist =
@@ -1037,7 +1114,9 @@ function handlePokeEvent(evObj: Record<string, unknown>) {
             max: typeof histRaw.max === "number" ? histRaw.max : 0,
             last: histRaw.last,
           }
-        : null;
+        : canMerge && existing?.hist
+          ? existing.hist
+          : null;
 
     // LRU cap at 60 buckets
     const keys = Object.keys(store.meta.marketBuckets);
@@ -1062,6 +1141,8 @@ function handlePokeEvent(evObj: Record<string, unknown>) {
       cur,
       rows: compactRows,
       hist,
+      pagesSeen,
+      pageNums,
       fetchedAt: now,
     };
     store.meta.marketBuckets[key] = bucket;
@@ -1227,11 +1308,77 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
         touched = true;
         if (levelChanged) urgent = true;
       }
+    } else if (m.type === "hunt-catalog" && Array.isArray(m.hunts)) {
+      const slugify = (s: string) =>
+        s
+          .trim()
+          .toLowerCase()
+          .replace(/♀/g, "_f")
+          .replace(/♂/g, "_m")
+          .replace(/['’.]/g, "")
+          .replace(/[\s-]+/g, "_");
+      let catalogChanged = false;
+      for (const rawH of m.hunts) {
+        if (!rawH || typeof rawH !== "object") continue;
+        const h = rawH as Record<string, unknown>;
+        const id = typeof h.id === "string" ? h.id : "";
+        if (!id) continue;
+        const species: string[] = [];
+        if (Array.isArray(h.monsters) && h.monsters.length > 0) {
+          for (const mon of h.monsters as Record<string, unknown>[]) {
+            const sp =
+              typeof mon?.bestiaryId === "string" && mon.bestiaryId
+                ? mon.bestiaryId.toLowerCase()
+                : typeof mon?.name === "string" && mon.name
+                  ? slugify(mon.name)
+                  : "";
+            if (sp && !species.includes(sp)) species.push(sp);
+          }
+        } else if (Array.isArray(h.species) && h.species.length > 0) {
+          for (const sp of h.species) {
+            if (typeof sp === "string" && sp && !species.includes(sp)) species.push(sp);
+          }
+        }
+        if (species.length === 0) continue;
+        const prev = store.meta.liveHuntCatalog[id];
+        const rareId = typeof h.rare === "string" && h.rare ? h.rare : prev?.rare ?? null;
+        store.meta.liveHuntCatalog[id] = {
+          id,
+          name: typeof h.name === "string" ? h.name : prev?.name,
+          level: typeof h.level === "number" ? h.level : prev?.level,
+          species,
+          rare: rareId,
+          disabled: Boolean(h.disabled),
+        };
+        catalogChanged = true;
+      }
+      if (catalogChanged) {
+        touched = true;
+        urgent = true;
+      }
     } else if (m.type === "instance-enter") {
       store.huntAnalyzer = null;
       const scenario = typeof m.scenarioId === "string" ? m.scenarioId : null;
       const rawHid = typeof m.huntId === "string" && m.huntId ? m.huntId : scenario;
       const hid = isHuntScenarioId(rawHid) ? rawHid : null;
+      if (hid && Array.isArray(m.huntSpecies) && m.huntSpecies.length > 0) {
+        const spList = (m.huntSpecies as unknown[]).filter(
+          (s): s is string => typeof s === "string" && s.length > 0
+        );
+        if (spList.length > 0) {
+          const prev = store.meta.liveHuntCatalog[hid];
+          store.meta.liveHuntCatalog[hid] = {
+            id: hid,
+            name: prev?.name,
+            level: prev?.level,
+            species: spList,
+            rare: typeof m.huntRare === "string" ? m.huntRare : prev?.rare ?? null,
+            disabled: false,
+          };
+          touched = true;
+          urgent = true;
+        }
+      }
       if (hid !== store.currentHuntId) {
         store.currentHuntId = hid;
         touched = true;
@@ -1259,6 +1406,7 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
         store.lastUrgentFingerprint = "";
         store.lastDomSessionSig = "";
         store.domTrustAfter = Date.now() + 2500;
+        store.meta.captures = [];
       }
       if (typeof m.playerId === "number") store.myPlayerId = m.playerId;
       if (typeof m.name === "string") store.trainerName = m.name;

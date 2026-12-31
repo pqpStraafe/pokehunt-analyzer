@@ -18,6 +18,7 @@ export const EMPTY_LIVE_META: LiveMetaState = {
   marketBuckets: {},
   marketFeedAt: null,
   serverTrainers: null,
+  captures: [],
 };
 
 export function marketBucketKey(

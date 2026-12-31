@@ -135,10 +135,12 @@ interface Props {
   onFetchPlacar: (cats: PlacarCategory[]) => Promise<void>;
   onSelectHunt: (huntId: string) => void;
   onHuntWithMon?: (uid: number) => void;
+  onClearMarket?: () => void;
 }
 
 type SubTab = "leaderboard" | "tierlist" | "market" | "events";
 type TierSubMode = "byLevel" | "carries" | "boss" | "bench" | "brackets" | "types";
+type MarketSortMode = "nota" | "preco" | "custo_beneficio" | "pechincha";
 
 const PLACAR_CATS: { id: PlacarCategory; label: string }[] = [
   { id: "time", label: "Time DPS" },
@@ -164,12 +166,15 @@ export const MetaRankingView: React.FC<Props> = ({
   onFetchPlacar,
   onSelectHunt,
   onHuntWithMon,
+  onClearMarket,
 }) => {
   const [sub, setSub] = useState<SubTab>("tierlist");
   const [placarCat, setPlacarCat] = useState<PlacarCategory>("time");
   const [tierMode, setTierMode] = useState<TierSubMode>("byLevel");
   const [tierLevelOverride, setTierLevelOverride] = useState<number | null>(null);
   const [tierOwnedOnly, setTierOwnedOnly] = useState(false);
+  const [marketSort, setMarketSort] = useState<MarketSortMode>("nota");
+  const [marketFilter, setMarketFilter] = useState("");
   const [inspectedMarketMon, setInspectedMarketMon] = useState<{
     mon: PokeMon;
     title: string;
@@ -189,16 +194,21 @@ export const MetaRankingView: React.FC<Props> = ({
     return () => window.clearInterval(id);
   }, []);
 
-  // Owned species quick-lookup (best copy per species in player's party + box)
+  // Owned species quick-lookup (best copy per species in player's party + box + 0-10 score!)
   const ownedBySpecies = useMemo(() => {
     const rank: Record<PokemonTier, number> = { S: 5, A: 4, B: 3, C: 2, D: 1 };
-    const map = new Map<string, { mon: PokeMon; tier: PokemonTier; score: number }>();
+    const map = new Map<
+      string,
+      { mon: PokeMon; tier: PokemonTier; tierRank: number; score: number; nota: number }
+    >();
     for (const m of [...player.party, ...player.box]) {
       const t = tierOf(m);
-      const score = rank[t] * 1000 + (m.sh ? 250 : 0) + (m.fu ?? 0) * 80 + m.lv;
+      const tRank = rank[t];
+      const nota = scorePokemon0to10(m).overall;
+      const score = tRank * 1000 + nota * 40 + (m.sh ? 250 : 0) + (m.fu ?? 0) * 80 + m.lv;
       const prev = map.get(m.sp);
       if (!prev || score > prev.score) {
-        map.set(m.sp, { mon: m, tier: t, score });
+        map.set(m.sp, { mon: m, tier: t, tierRank: tRank, score, nota });
       }
     }
     return map;
@@ -216,9 +226,11 @@ export const MetaRankingView: React.FC<Props> = ({
     [player, effectiveTierLv]
   );
 
-  // Live Market Listings Evaluator (scores every Pokémon seen in Market browse or quotes!)
-  const analyzedMarketListings = useMemo(() => {
+  // Live Market Listings Evaluator (multi-page accumulator + sort pills + comparison vs your best copy!)
+  const marketOverview = useMemo(() => {
+    const tierRank: Record<PokemonTier, number> = { S: 5, A: 4, B: 3, C: 2, D: 1 };
     const seenIds = new Set<number>();
+    let totalPagesSeen = 0;
     const out: {
       listing: CompactMarketListing;
       mon: PokeMon;
@@ -226,10 +238,16 @@ export const MetaRankingView: React.FC<Props> = ({
       refPricePg: number | null;
       diffPct: number | null;
       dealTag: "pechincha" | "bom" | "justo" | "caro" | "sem_ref";
+      ownerCompare: "novo" | "melhor" | "igual_ou_pior";
+      ownedBestLabel: string | null;
+      valuePerPrice: number;
     }[] = [];
 
     for (const bucket of Object.values(liveMeta.marketBuckets)) {
       if (bucket.cur !== "gold") continue;
+      if (bucket.rows.length > 0) {
+        totalPagesSeen += Math.max(1, bucket.pagesSeen ?? 1);
+      }
       const validPrices = bucket.rows
         .filter((r) => !r.mine && r.price > 0)
         .map((r) => r.price)
@@ -280,19 +298,71 @@ export const MetaRankingView: React.FC<Props> = ({
                 : diffPct <= 15
                   ? "justo"
                   : "caro";
-        out.push({ listing: row, mon, score, refPricePg, diffPct, dealTag });
+
+        const owned = ownedBySpecies.get(row.sp);
+        const rowRank = tierRank[row.tier] ?? 2;
+        const ownerCompare: "novo" | "melhor" | "igual_ou_pior" = !owned
+          ? "novo"
+          : rowRank > owned.tierRank ||
+              (rowRank === owned.tierRank && score.overall > owned.nota + 0.15)
+            ? "melhor"
+            : "igual_ou_pior";
+        const ownedBestLabel = owned ? `${owned.tier} · nota ${formatDec(owned.nota)}` : null;
+        const valuePerPrice = score.overall / Math.log10(Math.max(100, row.price));
+
+        out.push({
+          listing: row,
+          mon,
+          score,
+          refPricePg,
+          diffPct,
+          dealTag,
+          ownerCompare,
+          ownedBestLabel,
+          valuePerPrice,
+        });
       }
     }
 
-    return out
-      .sort((a, b) => {
-        // Prioritize bargains with high 0-10 score first
-        const valA = a.score.overall * 10 - (a.diffPct ?? 0) * 0.5;
-        const valB = b.score.overall * 10 - (b.diffPct ?? 0) * 0.5;
-        return valB - valA;
-      })
-      .slice(0, 35);
-  }, [liveMeta.marketBuckets]);
+    const filterNorm = marketFilter
+      .trim()
+      .toLowerCase()
+      .normalize("NFD")
+      .replace(/[\u0300-\u036f]/g, "");
+
+    const filtered = filterNorm
+      ? out.filter((item) => {
+          const sp = getSpecies(item.listing.sp);
+          const hay = `${sp.name} ${item.listing.sp} ${item.listing.tier}`
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[\u0300-\u036f]/g, "");
+          return hay.includes(filterNorm);
+        })
+      : out;
+
+    const sorted = [...filtered].sort((a, b) => {
+      if (marketSort === "preco") {
+        return a.listing.price - b.listing.price || b.score.overall - a.score.overall;
+      }
+      if (marketSort === "custo_beneficio") {
+        return b.valuePerPrice - a.valuePerPrice || a.listing.price - b.listing.price;
+      }
+      if (marketSort === "pechincha") {
+        return (a.diffPct ?? 999) - (b.diffPct ?? 999) || b.score.overall - a.score.overall;
+      }
+      // Default: "nota"
+      return b.score.overall - a.score.overall || a.listing.price - b.listing.price;
+    });
+
+    return {
+      totalCount: out.length,
+      totalPagesSeen,
+      rows: sorted.slice(0, 120),
+    };
+  }, [liveMeta.marketBuckets, ownedBySpecies, marketSort, marketFilter]);
+
+  const analyzedMarketListings = marketOverview.rows;
 
   // Events & Calendar (refreshed live via clockTick)
   const typeOfDay = useMemo(() => getTypeOfDayInfo(player, clockTick), [player, clockTick]);
@@ -1292,82 +1362,156 @@ export const MetaRankingView: React.FC<Props> = ({
             )}
           </div>
 
-          {/* LIVE MARKET LISTINGS ANALYZER (Nota 0-10 + Pechincha/Caro + Radar Modal!) */}
+          {/* LIVE MARKET LISTINGS ANALYZER (Multi-Page Accumulator + Sort Pills + Owner Comparison!) */}
           <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-start justify-between gap-2">
               <div>
-                <h3 className="flex items-center gap-1.5 text-sm font-extrabold text-slate-950">
+                <h3 className="flex flex-wrap items-center gap-1.5 text-sm font-extrabold text-slate-950">
                   <Search className="h-4 w-4 text-blue-600" />
                   Análise dos Pokémon à Venda no Mercado (Nota 0–10 & Custo-Benefício)
+                  {marketOverview.totalCount > 0 && (
+                    <span className="rounded-full bg-blue-100 px-2 py-0.5 text-[10px] font-extrabold text-blue-800">
+                      {marketOverview.totalCount} anúncio{marketOverview.totalCount > 1 ? "s" : ""}
+                      {marketOverview.totalPagesSeen > 1
+                        ? ` · ${marketOverview.totalPagesSeen} págs. juntas`
+                        : ""}
+                    </span>
+                  )}
                 </h3>
-                <p className="text-xs text-slate-500">
-                  Abra o Mercado no jogo e navegue pelos anúncios — cada Pokémon visto ganha Nota 0–10, Radar de IVs e aviso de Pechincha vs Caro.
+                <p className="mt-0.5 text-xs text-slate-500">
+                  <strong>1.</strong> Abra o Mercado no jogo, filtre o Pokémon e clique em{" "}
+                  <strong>Ver ofertas</strong>. <strong>2.</strong> As notas aparecem aqui sozinhas
+                  — se tiver mais de uma página, vá passando que elas se juntam aqui!
                 </p>
               </div>
+              {marketOverview.totalCount > 0 && onClearMarket && (
+                <button
+                  type="button"
+                  onClick={onClearMarket}
+                  className="shrink-0 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-[11px] font-bold text-slate-600 hover:bg-slate-50 hover:text-rose-600"
+                >
+                  Limpar anúncios
+                </button>
+              )}
             </div>
+
+            {marketOverview.totalCount > 0 && (
+              <div className="flex flex-wrap items-center justify-between gap-2 border-y border-slate-100 py-2">
+                <div className="flex flex-wrap items-center gap-1">
+                  <span className="mr-1 text-[11px] font-bold text-slate-500">Ordem:</span>
+                  {(
+                    [
+                      { id: "nota", label: "Melhor Nota" },
+                      { id: "preco", label: "Menor Preço" },
+                      { id: "custo_beneficio", label: "Custo-Benefício" },
+                      { id: "pechincha", label: "Pechincha" },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setMarketSort(opt.id)}
+                      className={`rounded-full px-2.5 py-1 text-[11px] font-bold transition ${
+                        marketSort === opt.id
+                          ? "bg-blue-600 text-white"
+                          : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+                <input
+                  type="text"
+                  value={marketFilter}
+                  onChange={(e) => setMarketFilter(e.target.value)}
+                  placeholder="Filtrar espécie ou tier..."
+                  className="w-44 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs text-slate-800 outline-none focus:border-blue-500"
+                />
+              </div>
+            )}
 
             {analyzedMarketListings.length > 0 ? (
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2 lg:grid-cols-3">
-                {analyzedMarketListings.map(({ listing, mon, score, diffPct, dealTag }) => {
-                  const dealBadge =
-                    dealTag === "pechincha"
-                      ? { txt: `Pechincha ${diffPct}%`, cls: "bg-emerald-100 text-emerald-800" }
-                      : dealTag === "bom"
-                        ? { txt: `Bom preço ${diffPct}%`, cls: "bg-sky-100 text-sky-800" }
-                        : dealTag === "justo"
-                          ? { txt: "Preço justo", cls: "bg-slate-100 text-slate-700" }
-                          : dealTag === "caro"
-                            ? { txt: `Caro +${diffPct}%`, cls: "bg-rose-100 text-rose-700" }
-                            : { txt: "Sem média", cls: "bg-slate-100 text-slate-500" };
-                  return (
-                    <button
-                      key={listing.id}
-                      type="button"
-                      onClick={() =>
-                        setInspectedMarketMon({
-                          mon,
-                          title: `${getSpecies(listing.sp).name} (Anúncio #${listing.id})`,
-                          price: listing.price,
-                          verdictLabel: dealBadge.txt,
-                        })
-                      }
-                      className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-left transition hover:border-blue-400 hover:bg-blue-50/40"
-                    >
-                      <div className="flex items-center gap-2 min-w-0">
-                        <img
-                          src={getSpriteUrl(listing.sp, listing.sh)}
-                          alt={listing.sp}
-                          className="pixel-sprite h-9 w-9 shrink-0 object-contain"
-                        />
-                        <div className="min-w-0">
-                          <div className="flex items-center gap-1 truncate text-xs font-extrabold text-slate-900">
-                            <span className="truncate">{getSpecies(listing.sp).name}</span>
-                            <span className={`rounded px-1 py-0.5 text-[9px] font-black ${TIER_COLORS[listing.tier]}`}>
-                              {listing.tier}
+                {analyzedMarketListings.map(
+                  ({ listing, mon, score, diffPct, dealTag, ownerCompare, ownedBestLabel }) => {
+                    const dealBadge =
+                      dealTag === "pechincha"
+                        ? { txt: `Pechincha ${diffPct}%`, cls: "bg-emerald-100 text-emerald-800" }
+                        : dealTag === "bom"
+                          ? { txt: `Bom preço ${diffPct}%`, cls: "bg-sky-100 text-sky-800" }
+                          : dealTag === "justo"
+                            ? { txt: "Preço justo", cls: "bg-slate-100 text-slate-700" }
+                            : dealTag === "caro"
+                              ? { txt: `Caro +${diffPct}%`, cls: "bg-rose-100 text-rose-700" }
+                              : { txt: "Sem média", cls: "bg-slate-100 text-slate-500" };
+                    const ownerBadge =
+                      ownerCompare === "novo"
+                        ? { txt: "🆕 Você não tem", cls: "bg-blue-100 text-blue-800" }
+                        : ownerCompare === "melhor"
+                          ? { txt: "⬆️ Melhor que o seu", cls: "bg-emerald-100 text-emerald-800" }
+                          : { txt: "Já tem igual ou melhor", cls: "bg-slate-100 text-slate-500" };
+                    return (
+                      <button
+                        key={listing.id}
+                        type="button"
+                        onClick={() =>
+                          setInspectedMarketMon({
+                            mon,
+                            title: `${getSpecies(listing.sp).name} (Anúncio #${listing.id})`,
+                            price: listing.price,
+                            verdictLabel: `${dealBadge.txt} · ${ownerBadge.txt}${ownedBestLabel ? ` (seu: ${ownedBestLabel})` : ""}`,
+                          })
+                        }
+                        className="flex items-center justify-between gap-2 rounded-xl border border-slate-200 bg-slate-50/70 p-2.5 text-left transition hover:border-blue-400 hover:bg-blue-50/40"
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <img
+                            src={getSpriteUrl(listing.sp, listing.sh)}
+                            alt={listing.sp}
+                            className="pixel-sprite h-9 w-9 shrink-0 object-contain"
+                          />
+                          <div className="min-w-0">
+                            <div className="flex items-center gap-1 truncate text-xs font-extrabold text-slate-900">
+                              <span className="truncate">{getSpecies(listing.sp).name}</span>
+                              <span className={`rounded px-1 py-0.5 text-[9px] font-black ${TIER_COLORS[listing.tier]}`}>
+                                {listing.tier}
+                              </span>
+                              {listing.sh && <span className="text-amber-500">★</span>}
+                            </div>
+                            <div className="text-[11px] font-bold text-slate-700">
+                              {formatInt(listing.price)} PG · Nv {listing.lv}
+                              {listing.fu > 0 ? ` +${listing.fu}` : ""}
+                            </div>
+                            <span
+                              title={ownedBestLabel ? `Seu melhor atual: ${ownedBestLabel}` : undefined}
+                              className={`mt-0.5 inline-block rounded px-1.5 py-0.5 text-[9px] font-extrabold ${ownerBadge.cls}`}
+                            >
+                              {ownerBadge.txt}
                             </span>
-                            {listing.sh && <span className="text-amber-500">★</span>}
-                          </div>
-                          <div className="text-[11px] font-bold text-slate-700">
-                            {formatInt(listing.price)} PG · Nv {listing.lv}
-                            {listing.fu > 0 ? ` +${listing.fu}` : ""}
                           </div>
                         </div>
-                      </div>
-                      <div className="shrink-0 text-right space-y-1">
-                        <div className="text-xs font-black text-blue-700">
-                          {score.overallInt}/10 <span className="text-[10px] font-semibold text-slate-400">({formatDec(score.overall)})</span>
+                        <div className="shrink-0 text-right space-y-1">
+                          <div className="text-xs font-black text-blue-700">
+                            {score.overallInt}/10{" "}
+                            <span className="text-[10px] font-semibold text-slate-400">
+                              ({formatDec(score.overall)})
+                            </span>
+                          </div>
+                          <span className={`inline-block rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${dealBadge.cls}`}>
+                            {dealBadge.txt}
+                          </span>
                         </div>
-                        <span className={`inline-block rounded-full px-1.5 py-0.5 text-[9px] font-extrabold ${dealBadge.cls}`}>
-                          {dealBadge.txt}
-                        </span>
-                      </div>
-                    </button>
-                  );
-                })}
+                      </button>
+                    );
+                  }
+                )}
               </div>
             ) : (
               <div className="rounded-xl border border-slate-100 bg-slate-50 p-3.5 text-xs text-slate-600">
-                Abra a janela do <strong>Mercado</strong> dentro do PokéHunt para avaliar automaticamente os anúncios ao vivo — ou teste qualquer Pokémon abaixo antes de comprar:
+                {marketOverview.totalCount > 0
+                  ? "Nenhum anúncio acumulado bate com esse filtro."
+                  : "Abra a janela do Mercado dentro do PokéHunt para avaliar automaticamente os anúncios ao vivo — ou teste qualquer Pokémon abaixo antes de comprar:"}
               </div>
             )}
 
@@ -1469,7 +1613,7 @@ export const MetaRankingView: React.FC<Props> = ({
         <div className="space-y-4">
           {/* Top 3 Real-Time Daily Cards */}
           <div className="grid gap-4 lg:grid-cols-3">
-            {/* Tipo do Dia (+25% XP) */}
+            {/* Tipo do Dia (+25% XP Pokémon — 1 ou 2 tipos exatos!) */}
             <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
               <div className="flex items-center justify-between">
                 <span className="inline-flex items-center gap-1.5 text-xs font-extrabold uppercase text-blue-700">
@@ -1479,21 +1623,30 @@ export const MetaRankingView: React.FC<Props> = ({
                   vira em {formatDurationMs(typeOfDay.msUntilNext)}
                 </span>
               </div>
-              <div className="mt-2 flex items-center gap-2">
-                <span
-                  style={{
-                    backgroundColor: getTypeTheme(typeOfDay.type).cardBg,
-                    color: getTypeTheme(typeOfDay.type).cardText,
-                  }}
-                  className="rounded-lg px-3 py-1 text-sm font-black"
-                >
-                  {TYPE_PT[typeOfDay.type] ?? typeOfDay.type}
-                </span>
-                <span className="text-xs text-slate-500">
-                  Amanhã: <strong>{TYPE_PT[typeOfDay.nextType] ?? typeOfDay.nextType}</strong>
+              <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                {typeOfDay.types.map((t) => (
+                  <span
+                    key={t}
+                    style={{
+                      backgroundColor: getTypeTheme(t).cardBg,
+                      color: getTypeTheme(t).cardText,
+                    }}
+                    className="rounded-lg px-3 py-1 text-sm font-black"
+                  >
+                    {TYPE_PT[t] ?? t}
+                  </span>
+                ))}
+                <span className="ml-1 text-xs text-slate-500">
+                  Amanhã:{" "}
+                  <strong>
+                    {typeOfDay.nextTypes.map((t) => TYPE_PT[t] ?? t).join(" + ")}
+                  </strong>
                 </span>
               </div>
-              <div className="mt-3 text-[11px] font-bold text-slate-600">Seus Pokémon com +25% XP hoje:</div>
+              <p className="mt-1.5 text-[11px] text-slate-500">
+                Apenas o Pokémon ganha +25% XP (XP do treinador não muda).
+              </p>
+              <div className="mt-2.5 text-[11px] font-bold text-slate-600">Seus Pokémon com +25% XP hoje:</div>
               {typeOfDay.matchingOwned.length === 0 ? (
                 <div className="mt-1 text-xs text-slate-400">Você não tem Pokémon desse tipo no PC ainda.</div>
               ) : (

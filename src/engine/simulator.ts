@@ -1,3 +1,5 @@
+import { getDayTypes } from "./eventsCalendar";
+import { getHuntCalibration } from "./liveCalibration";
 import {
   DB,
   PASSIVE_PT,
@@ -16,6 +18,7 @@ import {
   evoRoot,
   getLiveEvolutions,
   getPokemonMoves,
+  getRequiredBadgeForHunt,
   getSpecies,
   pokehuntTypeMult,
   tierOf,
@@ -26,6 +29,7 @@ import type {
   BenchPolicy,
   HuntAnalysis,
   HuntData,
+  HuntSpawn,
   MoveRecommendation,
   MoveRule,
   OptimizeGoal,
@@ -45,6 +49,7 @@ interface SimCoreOutput {
   fightSecPerKill: number;
   risk: RiskLevel;
   riskScore: number;
+  respawnCapped: boolean;
   effectiveDps: number;
   moveRecommendations: MoveRecommendation[];
 }
@@ -221,8 +226,38 @@ function simReferenceRosterDps(
 // Precompute static hunt stats ONCE per hunt (~45ms total across all 239 hunts!)
 const HUNT_SIM_CACHE = new Map<string, CachedHuntStats>();
 
+/**
+ * Merges live server `hunt-catalog` / `instance-enter` spawn overrides onto a static HuntData entry.
+ * Uses exact rare-star weighting: regular spawns = 1.0, starred rare spawn = 0.25 (normalized to sum 1.0).
+ */
+export function resolveLiveHunt(hunt: HuntData, player?: PlayerState): HuntData {
+  const ov = player?.liveHuntOverrides?.[hunt.id];
+  if (!ov || !Array.isArray(ov.species) || ov.species.length === 0) return hunt;
+  const validSpecies = ov.species.filter((sp) => SPECIES_MAP.has(sp));
+  if (validSpecies.length === 0) return hunt;
+
+  const rareId = ov.rare ?? null;
+  if (rareId && SPECIES_MAP.has(rareId) && !validSpecies.includes(rareId)) {
+    validSpecies.push(rareId);
+  }
+  const rawWeights = validSpecies.map((sp) => (rareId && sp === rareId ? 0.25 : 1));
+  const totalW = rawWeights.reduce((a, b) => a + b, 0) || 1;
+  const spawns: HuntSpawn[] = validSpecies.map((sp, i) => ({
+    sp,
+    weight: Math.round((rawWeights[i] / totalW) * 1000) / 1000,
+    isRare: Boolean(rareId && sp === rareId),
+  }));
+  return {
+    ...hunt,
+    name: ov.name || hunt.name,
+    listLv: typeof ov.level === "number" && ov.level > 0 ? ov.level : hunt.listLv,
+    spawns,
+  };
+}
+
 function getCachedHuntStats(hunt: HuntData): CachedHuntStats {
-  const cached = HUNT_SIM_CACHE.get(hunt.id);
+  const cacheKey = `${hunt.id}|${hunt.spawns.map((s) => `${s.sp}:${s.weight}`).join(",")}`;
+  const cached = HUNT_SIM_CACHE.get(cacheKey);
   if (cached) return cached;
 
   const maxLv = Math.max(1, hunt.calcLv + hunt.nvOffset);
@@ -313,7 +348,7 @@ function getCachedHuntStats(hunt: HuntData): CachedHuntStats {
     spawnIds: hunt.spawns.map((s) => s.sp),
     weakTypes,
   };
-  HUNT_SIM_CACHE.set(hunt.id, entry);
+  HUNT_SIM_CACHE.set(cacheKey, entry);
   return entry;
 }
 
@@ -325,6 +360,7 @@ export function simulateTeamOnHunt(
   overrideTrainerLevel?: number,
   precomputedTree?: ReturnType<typeof calcTrainerTreeBonuses>
 ): SimCoreOutput {
+  const liveHunt = resolveLiveHunt(hunt, player);
   const lead = party[activeIndex] ?? party[0];
   if (!lead) {
     return {
@@ -337,6 +373,7 @@ export function simulateTeamOnHunt(
       fightSecPerKill: 0,
       risk: "alto",
       riskScore: 100,
+      respawnCapped: false,
       effectiveDps: 0,
       moveRecommendations: [],
     };
@@ -347,9 +384,9 @@ export function simulateTeamOnHunt(
   const synergy = evaluateTeamSynergies(party, activeIndex);
   const tree = precomputedTree ?? calcTrainerTreeBonuses(player.trainerTree);
 
-  const wild = getCachedHuntStats(hunt);
+  const wild = getCachedHuntStats(liveHunt);
   const packAvg = wild.packAvg;
-  const combatScale = calcCombatLevelScale(hunt.calcLv, effLeadLv);
+  const combatScale = calcCombatLevelScale(liveHunt.calcLv, effLeadLv);
   // Exact PokéHunt level-gap damage rule (`1 / Math.max(1, D1)`): ONLY penalizes underleveled mons; zero phantom overlevel buff!
   const levelOffenseMult = combatScale <= 1 ? 1.0 : 1 / combatScale;
 
@@ -456,31 +493,35 @@ export function simulateTeamOnHunt(
   const walkSpeedBonus = synergy.totalSpeedBonus + ghostWalkBoost;
   let walkSecPerKill: number;
   let fightSecPerKill: number;
+  let respawnCapped = false;
 
-  if (hunt.bench && hunt.bench.kills[0] > 0) {
+  if (liveHunt.bench && liveHunt.bench.kills[0] > 0) {
     // Smooth, unclamped dpsRatio + hunt-specific walk & respawn floor from Xo [+0, +15]!
     const dpsRatio = Math.max(0.28, effectiveDps / wild.baselineDps);
     walkSecPerKill = wild.walkSecBase / (1 + walkSpeedBonus);
-    fightSecPerKill = wild.combatFloorSec + wild.combatScalableSec / dpsRatio;
+    const scalableSec = wild.combatScalableSec / dpsRatio;
+    fightSecPerKill = wild.combatFloorSec + scalableSec;
+    respawnCapped = scalableSec <= (walkSecPerKill + wild.combatFloorSec) * 0.35;
   } else {
     const packTotalHp = wild.avgWildHp * packAvg;
     const fightSecPerPack = Math.max(intervalMs / 1000, packTotalHp / effectiveDps);
     fightSecPerKill = fightSecPerPack / packAvg;
     const walkSecPerPack = (6.8 / (1 + walkSpeedBonus)) * (0.85 + 0.03 * Math.min(10, packAvg));
     walkSecPerKill = walkSecPerPack / packAvg;
+    respawnCapped = fightSecPerKill <= walkSecPerKill * 0.35;
   }
 
   // Smooth Risk Model (respects survivalSec, pack size, effective level delta, and Xo danger!)
-  const lvDiff = hunt.calcLv - effLeadLv; // positive when underleveled
-  const overLv = effLeadLv - hunt.calcLv; // positive when overleveled (matches PokéHunt $o)
+  const lvDiff = liveHunt.calcLv - effLeadLv; // positive when underleveled
+  const overLv = effLeadLv - liveHunt.calcLv; // positive when overleveled (matches PokéHunt $o)
   const fightSecPerPack = fightSecPerKill * packAvg;
-  const xoDanger = hunt.bench
+  const xoDanger = liveHunt.bench
     ? overLv >= 15
-      ? hunt.bench.risk[2]
+      ? liveHunt.bench.risk[2]
       : overLv >= 6
-        ? Math.max(hunt.bench.risk[1], hunt.bench.risk[2])
+        ? Math.max(liveHunt.bench.risk[1], liveHunt.bench.risk[2])
         : overLv >= 0
-          ? Math.max(hunt.bench.risk[0], hunt.bench.risk[1], hunt.bench.risk[2])
+          ? Math.max(liveHunt.bench.risk[0], liveHunt.bench.risk[1], liveHunt.bench.risk[2])
           : 0
     : 0;
 
@@ -507,10 +548,14 @@ export function simulateTeamOnHunt(
   const secPerKill = (walkSecPerKill + fightSecPerKill) / downtimeMult;
   const killsPerHour = 3600 / secPerKill;
 
+  // Optional personal browser-local calibration multiplier learned from real >=3m sessions on this hunt
+  const cal = player.source === "live" ? getHuntCalibration(liveHunt.id) : null;
+  const calFactor = cal?.factor ?? 1;
+
   // Raw XP/h (before trainer bonuses, WITH level-difference scaling)
-  const trainerLvXpMult = calcXpLevelMult(hunt.calcLv, trainerLv);
-  const monLvXpMult = calcXpLevelMult(hunt.calcLv, lead.lv);
-  const rawXpPerHour = killsPerHour * wild.xpPerKillBase * trainerLvXpMult;
+  const trainerLvXpMult = calcXpLevelMult(liveHunt.calcLv, trainerLv);
+  const monLvXpMult = calcXpLevelMult(liveHunt.calcLv, lead.lv);
+  const rawXpPerHour = killsPerHour * wild.xpPerKillBase * trainerLvXpMult * calFactor;
 
   // Exact PokéHunt XP bonus stack (`kh(n, o)` in chunk-game.js):
   // Server bonus = Bestiary + Scroll + Guild + Premium + Level (additive!), multiplied by Tree + Team Passive XP
@@ -527,8 +572,13 @@ export function simulateTeamOnHunt(
 
   const xpBonusMult = (1 + serverBonusPct / 100) * (1 + tree.xp + synergy.totalXpBonus);
 
+  // Exact PokéHunt Type of the Day (+25% Pokémon XP ONLY — trainer XP stays the same!)
+  const dayTypes = getDayTypes();
+  const monDayTypeMult = leadSp.types.some((t) => dayTypes.includes(t)) ? 1.25 : 1.0;
+
   const trainerXpPerHour = rawXpPerHour * xpBonusMult;
-  const pokemonXpPerHour = killsPerHour * wild.xpPerKillBase * monLvXpMult * xpBonusMult;
+  const pokemonXpPerHour =
+    killsPerHour * wild.xpPerKillBase * monLvXpMult * xpBonusMult * monDayTypeMult * calFactor;
 
   // Optimal Move Priority & Conditions (gr)
   const bestSingleTargetDmg = Math.max(...ordered.map((m) => m.perTargetDmg), 1);
@@ -573,6 +623,7 @@ export function simulateTeamOnHunt(
     fightSecPerKill: Math.round(fightSecPerKill * 10) / 10,
     risk,
     riskScore,
+    respawnCapped,
     effectiveDps: Math.round(effectiveDps),
     moveRecommendations,
   };
@@ -771,9 +822,10 @@ export function optimizeBenchForHunt(
   allPokemon: PokeMon[],
   player: PlayerState,
   goal: OptimizeGoal,
-  benchPolicy: BenchPolicy = "high_level"
+  benchPolicy: BenchPolicy = "max_xp"
 ): PokeMon[] {
-  const wild = getCachedHuntStats(hunt);
+  const liveHunt = resolveLiveHunt(hunt, player);
+  const wild = getCachedHuntStats(liveHunt);
   const pool = pruneBenchPool(lead, allPokemon, player.trainerLevel, benchPolicy, wild.weakTypes);
   if (pool.length <= 5) return pool;
 
@@ -840,7 +892,23 @@ export function optimizeBenchForHunt(
         );
       })[0];
 
-  // Seed 1: Pure XP Stack (Alakazam / Exeggutor / Ditto / Eevee + Psychic synergy!)
+  // Seed 1: Pure XP Stack (Alakazam / Kadabra / Exeggutor / Starmie / Ditto + Psychic 2x/4x/6x synergy!)
+  const psychicMatches = pool
+    .filter((m) => getSpecies(m.sp).types.includes("psychic"))
+    .sort((a, b) => {
+      const pa = getSpecies(a.sp).passive;
+      const pb = getSpecies(b.sp).passive;
+      const sa = pa?.k === "xp" ? pa.v * 4 : pa && ["forca", "critico", "veloz"].includes(pa.k) ? pa.v : 0;
+      const sb = pb?.k === "xp" ? pb.v * 4 : pb && ["forca", "critico", "veloz"].includes(pb.k) ? pb.v : 0;
+      return sb - sa || benchQualityTieBreaker(b, player.trainerLevel) - benchQualityTieBreaker(a, player.trainerLevel);
+    });
+  const leadHasPsychic = leadTypes.has("psychic") ? 1 : 0;
+  for (const targetPsychic of [2, 4, 6]) {
+    const needPsy = Math.max(0, targetPsychic - leadHasPsychic);
+    if (needPsy > 0 && needPsy <= 5 && psychicMatches.length >= needPsy) {
+      comboSeeds.push(psychicMatches.slice(0, needPsy));
+    }
+  }
   const xpSeed = pool
     .filter(
       (m) =>
@@ -853,6 +921,32 @@ export function optimizeBenchForHunt(
     })
     .slice(0, 4);
   if (xpSeed.length >= 2) comboSeeds.push(xpSeed);
+
+  // Hybrid Seed: 2x LeadType + 2x/4x Psychic XP (direct % XP + lead type dmg + Mente +6%!)
+  for (const lType of leadSp.types) {
+    if (lType === "psychic") continue;
+    const partner = pool.find((m) => getSpecies(m.sp).types.includes(lType));
+    if (partner && psychicMatches.length >= 2) {
+      const psy2 = psychicMatches.filter((m) => m.sp !== partner.sp).slice(0, 2);
+      if (psy2.length === 2) comboSeeds.push([partner, ...psy2]);
+      const psy4 = psychicMatches.filter((m) => m.sp !== partner.sp).slice(0, 4);
+      if (psy4.length === 4) comboSeeds.push([partner, ...psy4]);
+    }
+  }
+
+  // Veloz Walk-Speed Seed (crushes overkill / respawn-capped hunts where walking time is the bottleneck!)
+  const velozSeed = pool
+    .filter((m) => {
+      const sp = getSpecies(m.sp);
+      return sp.passive?.k === "veloz" || sp.types.includes("normal") || sp.types.includes("flying");
+    })
+    .sort((a, b) => {
+      const sa = getSpecies(a.sp).passive?.k === "veloz" ? (getSpecies(a.sp).passive?.v ?? 0) * 2 : 0;
+      const sb = getSpecies(b.sp).passive?.k === "veloz" ? (getSpecies(b.sp).passive?.v ?? 0) * 2 : 0;
+      return sb - sa || benchQualityTieBreaker(b, player.trainerLevel) - benchQualityTieBreaker(a, player.trainerLevel);
+    })
+    .slice(0, 4);
+  if (velozSeed.length >= 2) comboSeeds.push(velozSeed);
 
   // Seed 2: Starter Trio (+10%)
   const needTrio = ["fire", "water", "grass"].filter((t) => !(isLeadGen1 && leadTypes.has(t)));
@@ -951,27 +1045,37 @@ export function optimizeBenchForHunt(
     }
   }
 
-  // Fast 1-swap local refinement pass to escape greedy local optima!
+  // Multi-pass 1-swap local refinement until convergence (escapes greedy local optima in <0.5ms!)
   if (bestBench.length === 5 && pool.length > 5) {
     const usedSp = new Set<string>([lead.sp, ...bestBench.map((m) => m.sp)]);
-    for (let slot = 0; slot < 5; slot++) {
-      const currentMon = bestBench[slot];
-      for (const cand of pool) {
-        if (usedSp.has(cand.sp)) continue;
-        const trial = [...bestBench];
-        trial[slot] = cand;
-        const sim = simulateTeamOnHunt(hunt, [lead, ...trial], 0, player, undefined, tree);
-        const avgQ =
-          trial.reduce((acc, m) => acc + benchQualityTieBreaker(m, player.trainerLevel), 0) / 5;
-        const s = scoreSim(sim, goal) * (1 + avgQ * 0.0005);
-        if (s > bestScore * 1.002) {
+    for (let pass = 0; pass < 3; pass++) {
+      let improved = false;
+      for (let slot = 0; slot < 5; slot++) {
+        const currentMon = bestBench[slot];
+        let bestSwapCand: PokeMon | null = null;
+        let bestSwapScore = bestScore * 1.001;
+        for (const cand of pool) {
+          if (usedSp.has(cand.sp)) continue;
+          const trial = [...bestBench];
+          trial[slot] = cand;
+          const sim = simulateTeamOnHunt(hunt, [lead, ...trial], 0, player, undefined, tree);
+          const avgQ =
+            trial.reduce((acc, m) => acc + benchQualityTieBreaker(m, player.trainerLevel), 0) / 5;
+          const s = scoreSim(sim, goal) * (1 + avgQ * 0.0005);
+          if (s > bestSwapScore) {
+            bestSwapScore = s;
+            bestSwapCand = cand;
+          }
+        }
+        if (bestSwapCand) {
           usedSp.delete(currentMon.sp);
-          usedSp.add(cand.sp);
-          bestBench = trial;
-          bestScore = s;
-          break;
+          usedSp.add(bestSwapCand.sp);
+          bestBench = bestBench.map((m, i) => (i === slot ? bestSwapCand! : m));
+          bestScore = bestSwapScore;
+          improved = true;
         }
       }
+      if (!improved) break;
     }
   }
 
@@ -985,7 +1089,8 @@ function explainBenchMember(
   player: PlayerState,
   fullXp: number,
   tree: ReturnType<typeof calcTrainerTreeBonuses>,
-  spawnIds: string[]
+  spawnIds: string[],
+  respawnCapped = false
 ): BenchContribution {
   const mon = fullParty[benchIdxInParty];
   const species = getSpecies(mon.sp);
@@ -1031,8 +1136,14 @@ function explainBenchMember(
     reasons.push(species.passive ? (PASSIVE_PT[species.passive.k] ?? "suporte") : "suporte de banco");
   }
 
-  const reasonText =
-    reasons.length === 1
+  const contributesXpOrSpeed =
+    synFull.totalXpBonus > synWithout.totalXpBonus + 0.0001 ||
+    synFull.totalSpeedBonus > synWithout.totalSpeedBonus + 0.0001;
+  const isRespawnCapped = respawnCapped && upliftPct <= 0.2 && !contributesXpOrSpeed;
+
+  const reasonText = isRespawnCapped
+    ? "sobra dano: aqui o time espera os selvagens renascerem (prefira XP ou Veloz)"
+    : reasons.length === 1
       ? reasons[0]
       : `${reasons.slice(0, -1).join(", ")} e ${reasons[reasons.length - 1]}`;
 
@@ -1045,6 +1156,7 @@ function explainBenchMember(
     reasons,
     reasonText,
     isLowLevel: mon.lv < Math.max(1, Math.min(100, player.trainerLevel) - 10),
+    isRespawnCapped,
     upgradeHint: getBenchUpgradeHint(mon, Math.min(100, player.trainerLevel)),
   };
 }
@@ -1132,17 +1244,35 @@ export function buildHuntAnalysis(
   bench: PokeMon[],
   player: PlayerState
 ): HuntAnalysis {
+  const liveHunt = resolveLiveHunt(hunt, player);
   const tree = calcTrainerTreeBonuses(player.trainerTree);
-  const wild = getCachedHuntStats(hunt);
+  const wild = getCachedHuntStats(liveHunt);
   const fullParty = [lead, ...bench];
-  const simFull = simulateTeamOnHunt(hunt, fullParty, 0, player, undefined, tree);
-  const simSolo = simulateTeamOnHunt(hunt, [lead], 0, player, undefined, tree);
+  const simFull = simulateTeamOnHunt(liveHunt, fullParty, 0, player, undefined, tree);
+  const simSolo = simulateTeamOnHunt(liveHunt, [lead], 0, player, undefined, tree);
 
   const benchContributions = bench
     .map((_, i) =>
-      explainBenchMember(fullParty, i + 1, hunt, player, simFull.trainerXpPerHour, tree, wild.spawnIds)
+      explainBenchMember(
+        fullParty,
+        i + 1,
+        liveHunt,
+        player,
+        simFull.trainerXpPerHour,
+        tree,
+        wild.spawnIds,
+        simFull.respawnCapped
+      )
     )
     .sort((a, b) => b.upliftPct - a.upliftPct);
+
+  const lockedByBadge = getRequiredBadgeForHunt(
+    liveHunt.listLv,
+    player.badgeIds,
+    player.badges,
+    player.source === "live"
+  );
+  const cal = player.source === "live" ? getHuntCalibration(liveHunt.id) : null;
 
   const benchTotalUpliftPct =
     simSolo.trainerXpPerHour > 0
@@ -1186,7 +1316,7 @@ export function buildHuntAnalysis(
   leadIncomingMult = Math.round(leadIncomingMult * 100) / 100;
 
   return {
-    hunt,
+    hunt: liveHunt,
     lead,
     leadSpecies,
     leadTier: tierOf(lead),
@@ -1208,8 +1338,12 @@ export function buildHuntAnalysis(
     fightSecPerKill: simFull.fightSecPerKill,
     risk: simFull.risk,
     riskScore: simFull.riskScore,
+    respawnCapped: simFull.respawnCapped,
+    lockedByBadge,
+    calibratedMinutes: cal?.minutes,
+    calibratedRatio: cal?.rawRatio,
     wildLevelRange: wild.wildLevelRange,
-    levelDelta: hunt.calcLv - player.trainerLevel,
+    levelDelta: liveHunt.calcLv - player.trainerLevel,
     synergy: evaluateTeamSynergies(fullParty, 0),
     moveRecommendations: simFull.moveRecommendations,
     movesOutOfSync: areMovesOutOfSync(lead, simFull.moveRecommendations),
@@ -1223,14 +1357,14 @@ export function buildHuntAnalysis(
     },
     forecast: {
       isBestNow: false,
-      bestNowHuntId: hunt.id,
-      bestNowHuntName: hunt.name,
+      bestNowHuntId: liveHunt.id,
+      bestNowHuntName: liveHunt.name,
       bestNowLeadName: leadSpecies.name,
       pctBehindBest: 0,
       bestFromLevel: null,
       bestUntilLevel: null,
-      xpDropStartLevel: hunt.calcLv + 11,
-      xpZeroLevel: hunt.calcLv + 20,
+      xpDropStartLevel: liveHunt.calcLv + 11,
+      xpZeroLevel: liveHunt.calcLv + 20,
       summaryHeadline: "",
       summaryDetail: "",
     },
@@ -1239,9 +1373,31 @@ export function buildHuntAnalysis(
       leaving,
       sameTeam: entering.length === 0 && leaving.length === 0,
       sameLead: player.activeUid === lead.uid,
-      sameHunt: player.currentHuntId === hunt.id,
+      sameHunt: player.currentHuntId === liveHunt.id,
     },
   };
+}
+
+/**
+ * Evaluates the player's EXACT current live team (active lead + current 5 bench) on their current hunt (or fallback hunt)
+ * for the "Ver o meu de agora" side-by-side comparison mode!
+ */
+export function analyzeCurrentTeamAndHunt(
+  player: PlayerState,
+  existingAnalyses: HuntAnalysis[] = []
+): HuntAnalysis | null {
+  if (player.party.length === 0) return null;
+  const activeMon =
+    (player.activeUid != null ? player.party.find((m) => m.uid === player.activeUid) : null) ??
+    player.party[0];
+  const bench = player.party.filter((m) => m.uid !== activeMon.uid);
+  const hunt =
+    (player.currentHuntId ? DB.hunts.find((h) => h.id === player.currentHuntId) : null) ??
+    existingAnalyses[0]?.hunt ??
+    DB.hunts[0];
+  if (!hunt) return null;
+  const ha = buildHuntAnalysis(hunt, activeMon, bench, player);
+  return existingAnalyses.length > 0 ? populateSingleForecast(ha, existingAnalyses, player) : ha;
 }
 
 // Populate "Até quando ficar" forecast for any single HuntAnalysis (used by analyzeAllHunts & analyzeSingleHunt)
@@ -1326,13 +1482,14 @@ export function analyzeSingleHunt(
   existingAnalyses?: HuntAnalysis[],
   forcedLeadUid?: number | null
 ): HuntAnalysis | null {
+  const liveHunt = resolveLiveHunt(hunt, player);
   const allPokemon = [...player.party, ...player.box];
   if (allPokemon.length === 0) return null;
   const forcedMon =
     forcedLeadUid != null ? allPokemon.find((m) => m.uid === forcedLeadUid) ?? null : null;
   const leads = forcedMon
     ? [forcedMon]
-    : selectDiverseCandidateLeads(allPokemon, hunt, player.trainerLevel);
+    : selectDiverseCandidateLeads(allPokemon, liveHunt, player.trainerLevel);
   const tree = calcTrainerTreeBonuses(player.trainerTree);
 
   let bestLead = leads[0] ?? allPokemon[0];
@@ -1438,9 +1595,18 @@ export function analyzeAllHunts(
   const maxHuntLv = Math.max(effLv, monEffLv) + 12;
   const targetHunts = includeAllHunts
     ? DB.hunts
-    : DB.hunts.filter(
-        (h) => h.calcLv >= minHuntLv && h.calcLv <= maxHuntLv
-      );
+    : DB.hunts.filter((h) => {
+        if (h.id === player.currentHuntId) return true;
+        if (player.liveHuntOverrides?.[h.id]?.disabled) return false;
+        if (h.calcLv < minHuntLv || h.calcLv > maxHuntLv) return false;
+        const locked = getRequiredBadgeForHunt(
+          h.listLv,
+          player.badgeIds,
+          player.badges,
+          player.source === "live"
+        );
+        return locked === null;
+      });
 
   // Pass 1: Fast solo scoring to pick top 2 leads per hunt
   const prelim: { hunt: HuntData; topLeads: PokeMon[]; soloScore: number }[] = [];

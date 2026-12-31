@@ -1,33 +1,130 @@
-import { calcPokehuntForce, getSpecies, rawTypeEffectiveness, tierOf } from "./pokehuntMath";
+import { DB, calcPokehuntForce, getSpecies, rawTypeEffectiveness, tierOf } from "./pokehuntMath";
 import type { PlayerState, PokemonTier, PokeMon } from "./types";
 
-// 1. Type of the Day (+25% Pokémon XP): exact 17-day UTC cycle starting 2026-12-23 UTC
-const TYPE_OF_DAY_CYCLE = [
-  "dragon",
-  "grass",
-  "psychic",
-  "fairy",
-  "fighting",
-  "ghost",
-  "water",
-  "flying",
-  "steel",
-  "ice",
-  "rock",
-  "fire",
-  "ground",
-  "electric",
-  "bug",
+// 1. Exact PokéHunt Type of the Day (+25% Pokémon XP, 1 or 2 types!) ported bit-for-bit from `L4`/`To` in chunk-ROYBPCOJ.js
+const ALL_TYPES_ORDER = [
   "normal",
+  "fire",
+  "water",
+  "grass",
+  "electric",
+  "ice",
+  "fighting",
   "poison",
+  "ground",
+  "flying",
+  "psychic",
+  "bug",
+  "rock",
+  "ghost",
+  "dragon",
+  "dark",
+  "steel",
+  "fairy",
 ] as const;
 
-const TYPE_EPOCH_UTC = Date.UTC(2026, 11, 23, 0, 0, 0);
+const KANTO_LEGENDARY_DEX = new Set([144, 145, 146, 150, 151]);
+const DAY_EPOCH_INDEX = Math.floor(Date.UTC(2026, 11, 23) / 86_400_000);
 const BRT_OFFSET_MS = 3 * 3_600_000;
+
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 1831565813) >>> 0;
+    let o = a;
+    o = Math.imul(o ^ (o >>> 15), o | 1);
+    o ^= o + Math.imul(o ^ (o >>> 7), o | 61);
+    return ((o ^ (o >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+function shuffleWithSeed<T>(arr: readonly T[], seed: number): T[] {
+  const rng = mulberry32(seed);
+  const out = [...arr];
+  for (let i = out.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    [out[i], out[j]] = [out[j], out[i]];
+  }
+  return out;
+}
+
+const ACTIVE_DAY_TYPES: string[] = (() => {
+  const nonLegKanto = DB.species.filter((s) => s.dex <= 151 && !KANTO_LEGENDARY_DEX.has(s.dex));
+  return Array.from(
+    { length: ALL_TYPES_ORDER.length },
+    (_, i) => ALL_TYPES_ORDER[((DAY_EPOCH_INDEX + i) * 7) % ALL_TYPES_ORDER.length]
+  ).filter((t) => nonLegKanto.some((s) => s.types.includes(t)));
+})();
+
+const RARE_DAY_TYPES: Set<string> = (() => {
+  const nonLegKanto = DB.species.filter((s) => s.dex <= 151 && !KANTO_LEGENDARY_DEX.has(s.dex));
+  return new Set(
+    ACTIVE_DAY_TYPES.filter(
+      (t) => nonLegKanto.filter((s) => s.types.includes(t)).length <= 5
+    )
+  );
+})();
+
+function getCycleOrder(cycleNum: number): string[] {
+  if (cycleNum <= 0) return ACTIVE_DAY_TYPES;
+  const cur = shuffleWithSeed(ACTIVE_DAY_TYPES, cycleNum);
+  const prevLast =
+    cycleNum === 1
+      ? ACTIVE_DAY_TYPES[ACTIVE_DAY_TYPES.length - 1]
+      : shuffleWithSeed(ACTIVE_DAY_TYPES, cycleNum - 1)[ACTIVE_DAY_TYPES.length - 1];
+  if (cur[0] === prevLast && cur.length > 1) {
+    [cur[0], cur[1]] = [cur[1], cur[0]];
+  }
+  return cur;
+}
+
+const DAY_TYPES_CACHE = new Map<string, string[]>();
+
+export function getDayTypesForBrtDate(dateStr: string): string[] {
+  const cached = DAY_TYPES_CACHE.get(dateStr);
+  if (cached) return cached;
+  const len = ACTIVE_DAY_TYPES.length;
+  const n = Math.floor(Date.parse(`${dateStr}T00:00:00Z`) / 86_400_000) - DAY_EPOCH_INDEX;
+  const cycle = Math.floor(n / len);
+  const slot = n - cycle * len;
+  const order = getCycleOrder(cycle);
+  const result = [order[slot]];
+
+  // On rare-type days (<=5 Kanto species, e.g. steel/ghost/dragon/ice/fairy), PokéHunt adds a 2nd type!
+  if (RARE_DAY_TYPES.has(result[0])) {
+    const neighborAt = (idx: number) =>
+      idx < 0
+        ? getCycleOrder(cycle - 1)[len - 1]
+        : idx >= len
+          ? getCycleOrder(cycle + 1)[0]
+          : order[idx];
+    const pool = shuffleWithSeed(
+      ACTIVE_DAY_TYPES.filter((t) => !RARE_DAY_TYPES.has(t)),
+      8978 + cycle
+    );
+    for (let d = 0; d <= slot; d++) {
+      if (!RARE_DAY_TYPES.has(order[d])) continue;
+      const pickIdx = pool.findIndex((v) => v !== neighborAt(d - 1) && v !== neighborAt(d + 1));
+      const [picked] = pool.splice(pickIdx >= 0 ? pickIdx : 0, 1);
+      if (d === slot && picked) result.push(picked);
+    }
+  }
+
+  if (DAY_TYPES_CACHE.size > 60) DAY_TYPES_CACHE.clear();
+  DAY_TYPES_CACHE.set(dateStr, result);
+  return result;
+}
+
+export function getDayTypes(nowMs = Date.now()): string[] {
+  const brtStr = new Date(nowMs - BRT_OFFSET_MS).toISOString().slice(0, 10);
+  return getDayTypesForBrtDate(brtStr);
+}
 
 export interface TypeOfDayInfo {
   type: string;
+  types: string[];
   nextType: string;
+  nextTypes: string[];
   msUntilNext: number;
   matchingOwned: { mon: PokeMon; name: string; tier: PokemonTier; force: number }[];
 }
@@ -36,11 +133,12 @@ export function getTypeOfDayInfo(player: PlayerState, nowMs = Date.now()): TypeO
   // Exact PokéHunt rule ("meia-noite, horário de Brasília" / BRT = UTC-3)
   const dayMs = 86_400_000;
   const brtNow = nowMs - BRT_OFFSET_MS;
-  const rawIdx = Math.floor((brtNow - TYPE_EPOCH_UTC) / dayMs);
-  const idx = ((rawIdx % TYPE_OF_DAY_CYCLE.length) + TYPE_OF_DAY_CYCLE.length) % TYPE_OF_DAY_CYCLE.length;
-  const nextIdx = (idx + 1) % TYPE_OF_DAY_CYCLE.length;
-  const type = TYPE_OF_DAY_CYCLE[idx];
-  const nextType = TYPE_OF_DAY_CYCLE[nextIdx];
+  const todayStr = new Date(brtNow).toISOString().slice(0, 10);
+  const tomorrowStr = new Date(brtNow + dayMs).toISOString().slice(0, 10);
+  const types = getDayTypesForBrtDate(todayStr);
+  const nextTypes = getDayTypesForBrtDate(tomorrowStr);
+  const type = types[0] ?? "normal";
+  const nextType = nextTypes[0] ?? "normal";
 
   const msUntilNext = (Math.floor(brtNow / dayMs) + 1) * dayMs - brtNow;
 
@@ -48,7 +146,7 @@ export function getTypeOfDayInfo(player: PlayerState, nowMs = Date.now()): TypeO
   const seenSp = new Set<string>();
   const matchingOwned = all
     .map((mon) => ({ mon, sp: getSpecies(mon.sp) }))
-    .filter(({ sp }) => sp.types.includes(type))
+    .filter(({ sp }) => sp.types.some((t) => types.includes(t)))
     .map(({ mon, sp }) => ({
       mon,
       name: sp.name,
@@ -61,9 +159,9 @@ export function getTypeOfDayInfo(player: PlayerState, nowMs = Date.now()): TypeO
       seenSp.add(entry.mon.sp);
       return true;
     })
-    .slice(0, 6);
+    .slice(0, 8);
 
-  return { type, nextType, msUntilNext, matchingOwned };
+  return { type, types, nextType, nextTypes, msUntilNext, matchingOwned };
 }
 
 // 2. Daily Legendary (Lv 50, 20k PG, 00:00 BRT deterministic hash)

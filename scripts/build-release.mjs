@@ -184,8 +184,9 @@ const indexHtml = `<!doctype html>
       <div class="pill"><span class="dot"></span> PokéHunt Analyzer · v${escapeHtml(version)} · 100% Somente Leitura (Sem Automação)</div>
       <h1>O Analisador ao Vivo do PokéHunt</h1>
       <p class="sub">
-        100% somente leitura e dentro das regras do jogo (nunca envia cliques ou ações automáticas). Calcula sua melhor caçada em tempo real (erro médio ~3,5%),
-        Nota 0–10 + Radar de IVs, Tier List por Nível, simulador de 300 lutas para Ginásios/Liga, análise de Mercado e receitas de Poções e Pokébolas.
+        100% grátis, 100% somente leitura e dentro das regras do jogo (zero automação). Otimizador de comps híbridas com autocalibração local,
+        comparador "Ver o meu de agora" com horário exato de level-up, Capturas ao vivo com raridade de IV, Mercado multipágina,
+        Nota 0–10 + Radar, Tier List por Nível e simulador de 300 lutas para Ginásios, Desafiantes e Liga!
       </p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="./pokehunt-analyzer.user.js">⚡ Instalar em 1 Clique (Auto-Update)</a>
@@ -238,10 +239,10 @@ const indexHtml = `<!doctype html>
     <section class="section">
       <h2 style="margin-top:0">O que tem no PokéHunt Analyzer</h2>
       <div class="feats">
-        <div class="feat"><b>🎯 Melhor Caçada & XP/h Real</b>Simula todas as 239 caçadas calibradas (~3,5% de erro), seletor Em campo e gráfico ao vivo.</div>
-        <div class="feat"><b>📊 Nota 0–10, Radar & Tier List</b>Radar hexagonal de IVs (azul nos golpes usados) + Tier List por Nível (4 tiers) 100% grátis.</div>
-        <div class="feat"><b>⚔️ 300 Lutas em Ginásios & Liga</b>Simulador fiel ao jogo calcula sua % real de vitória e a ordem exata ("Leve nesta ordem").</div>
-        <div class="feat"><b>🛡️ 100% Somente Leitura</b>Zero automação e zero envio no WebSocket — só lê os dados passivamente para dar dicas e receitas.</div>
+        <div class="feat"><b>🎯 Melhor Caçada, Comps Híbridas & ETA</b>Comps com sinergia de banco sem restrição de nível, autocalibração local, "Ver o meu de agora" e horário exato pro próximo nível.</div>
+        <div class="feat"><b>🔴 Capturas ao Vivo & Raridade de IV</b>Avalia cada arremesso na hora ("1 em N nasce assim", Nota 0–10) e avisa se é seu novo melhor ou útil para Fusão.</div>
+        <div class="feat"><b>🏪 Mercado Multipágina + Radar & Tier List</b>Junta as páginas que você abrir no Mercado, ordena por Nota/Preço/Pechincha e compara com o seu melhor Pokémon — tudo grátis!</div>
+        <div class="feat"><b>⚔️ 300 Lutas em Ginásios & 100% Somente Leitura</b>Mostra golpes/fraquezas de cada líder ("o que cada um dele faz"), ordem exata ("Leve nesta ordem") e ZERO envio no WebSocket.</div>
       </div>
     </section>
 

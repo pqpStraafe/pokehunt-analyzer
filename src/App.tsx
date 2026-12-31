@@ -31,7 +31,9 @@ import {
   type UpdateCheckResult,
 } from "./engine/updater";
 import { EMPTY_LIVE_META } from "./engine/liveMeta";
+import { getHuntCalibration, recordLiveHuntSample } from "./engine/liveCalibration";
 import type {
+  CaptureEventRecord,
   LiveBoardsState,
   LiveEventsState,
   LiveGlRankState,
@@ -45,7 +47,7 @@ import {
   formatMonLabel,
   getSpecies,
 } from "./engine/pokehuntMath";
-import { analyzeAllHunts, analyzeSingleHunt } from "./engine/simulator";
+import { analyzeAllHunts, analyzeCurrentTeamAndHunt, analyzeSingleHunt } from "./engine/simulator";
 import type {
   ActionableAdvice,
   BenchPolicy,
@@ -195,6 +197,8 @@ function computeSimStructuralKey(p: PlayerState): string {
     p.premium ? "1" : "0",
     p.xpScrollActive ? "1" : "0",
     p.badges,
+    p.badgeIds.join(","),
+    Object.keys(p.liveHuntOverrides ?? {}).length,
     p.party
       .map(
         (m) =>
@@ -226,7 +230,9 @@ export function App() {
   const [liveMeta, setLiveMeta] = useState<LiveMetaState>(EMPTY_LIVE_META);
   const [tab, setTab] = useState<TabId>("hunts");
   const [goal, setGoal] = useState<OptimizeGoal>("trainer_xp");
-  const [benchPolicy, setBenchPolicy] = useState<BenchPolicy>("high_level");
+  // Default to `max_xp` (full PC synergy optimization): bench Pokémon NEVER attack/take damage,
+  // and their passives/type synergies/combos give 100% full XP/h bonus at any level!
+  const [benchPolicy, setBenchPolicy] = useState<BenchPolicy>("max_xp");
   const [showAllHunts, setShowAllHunts] = useState(false);
   const [selectedHuntId, setSelectedHuntId] = useState<string | null>(null);
   const [pinnedLeadUid, setPinnedLeadUid] = useState<number | null>(null);
@@ -349,6 +355,21 @@ export function App() {
                 ...(data as Record<string, MarketBucketQuote>),
               },
               marketFeedAt: Date.now(),
+            };
+          }
+          if (section === "captureEvent" && data && typeof data === "object") {
+            const evRec = data as CaptureEventRecord;
+            if (!evRec.id) return prev;
+            if (prev.captures.some((c) => c.id === evRec.id)) return prev;
+            return {
+              ...prev,
+              captures: [evRec, ...prev.captures].slice(0, 100),
+            };
+          }
+          if (section === "captures" && Array.isArray(data)) {
+            return {
+              ...prev,
+              captures: (data as CaptureEventRecord[]).slice(0, 100),
             };
           }
           return prev;
@@ -594,6 +615,51 @@ export function App() {
         ) ?? analyses[0]
       : analyses[0];
   }, [analyses, selectedHuntId, simPlayer, goal, benchPolicy, effectivePinnedLeadUid]);
+
+  const currentSetupAnalysis = useMemo(
+    () => analyzeCurrentTeamAndHunt(simPlayer, autoAnalyses),
+    [simPlayer, autoAnalyses]
+  );
+
+  // Local self-calibration: learn from verified >=3m live sessions (100% browser-local, drift-free!)
+  const lastCalRecordedRef = useRef<Record<string, number>>({});
+  useEffect(() => {
+    if (player.source !== "live" || !player.currentHuntId || !player.liveSession) return;
+    const sess = player.liveSession;
+    if (
+      sess.isTrainerXp === false ||
+      sess.elapsedMs < 180_000 ||
+      sess.kills < 40 ||
+      sess.trainerXpPerHour <= 0
+    ) {
+      return;
+    }
+    if (!currentSetupAnalysis || currentSetupAnalysis.hunt.id !== player.currentHuntId) return;
+    const now = Date.now();
+    const lastAt = lastCalRecordedRef.current[player.currentHuntId] ?? 0;
+    if (now - lastAt < 120_000) return;
+
+    // Divide out any existing calibration factor so we always record real / uncalibrated_model (zero drift!)
+    const prevFactor = getHuntCalibration(player.currentHuntId)?.factor ?? 1;
+    const uncalibratedProjected = currentSetupAnalysis.trainerXpPerHour / prevFactor;
+    if (
+      recordLiveHuntSample({
+        huntId: player.currentHuntId,
+        leadSp: currentSetupAnalysis.lead.sp,
+        elapsedMinutes: sess.elapsedMs / 60_000,
+        kills: sess.kills,
+        realXpPerHour: sess.trainerXpPerHour,
+        projectedXpPerHour: uncalibratedProjected,
+      })
+    ) {
+      lastCalRecordedRef.current[player.currentHuntId] = now;
+    }
+  }, [
+    player.source,
+    player.currentHuntId,
+    player.liveSession,
+    currentSetupAnalysis,
+  ]);
 
   const hyperPlan = useMemo(
     () => computeHyperXpPlan(simPlayer, autoAnalyses, benchPolicy),
@@ -894,8 +960,10 @@ export function App() {
                 player={player}
                 analyses={analyses}
                 autoBestAnalysis={autoAnalyses[0] ?? null}
+                currentSetupAnalysis={currentSetupAnalysis}
                 activeAnalysis={activeAnalysis}
                 hyperPlan={hyperPlan}
+                captures={liveMeta.captures}
                 recentLevelUps={recentLevelUps}
                 docked={docked}
                 sessionHistory={sessionHistory.points}
@@ -949,6 +1017,10 @@ export function App() {
                   liveMeta={liveMeta}
                   inExt={inExt}
                   onFetchPlacar={handleFetchPlacar}
+                  onClearMarket={() => {
+                    setLiveMeta((prev) => ({ ...prev, marketBuckets: {}, marketFeedAt: null }));
+                    showToast("Lista de anúncios vistos do Mercado limpa.");
+                  }}
                   onSelectHunt={(huntId) => {
                     setPinnedLeadUid(null);
                     setSelectedHuntId(huntId);

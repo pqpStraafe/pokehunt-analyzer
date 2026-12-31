@@ -73,7 +73,23 @@ export interface MarketBucketQuote {
   cur: MarketCurrency;
   rows: CompactMarketListing[];
   hist: MarketSalesHist | null;
+  pagesSeen?: number;
   fetchedAt: number;
+}
+
+export interface CaptureEventRecord {
+  id: string;
+  at: number;
+  sp: string;
+  ball: string;
+  chance: number;
+  caught: boolean;
+  shiny: boolean;
+  iv?: [number, number, number, number, number, number];
+  tb?: number;
+  tier?: PokemonTier;
+  auto?: boolean;
+  huntId?: string | null;
 }
 
 export interface LeaderboardEntry {
@@ -141,6 +157,7 @@ export interface LiveMetaState {
   marketBuckets: Record<string, MarketBucketQuote>;
   marketFeedAt: number | null;
   serverTrainers: number | null;
+  captures: CaptureEventRecord[];
 }
 
 export interface MostUsedPokemonStat {
