@@ -588,18 +588,28 @@ function areMovesOutOfSync(lead: PokeMon, recs: MoveRecommendation[]): boolean {
 }
 
 function extractLeadActualOrderNames(lead: PokeMon): string[] {
+  const allNonTackle = getPokemonMoves(lead, false)
+    .filter((m) => m.id !== "tackle")
+    .map((m) => m.id);
   if (lead.gr && lead.gr.length > 0) {
+    const seen = new Set<string>();
     const out: string[] = [];
     for (const r of lead.gr) {
-      if (r.off || !r.id || r.id === "tackle") continue;
-      const onlyOne = Boolean(r.se?.some((c) => c.se === "alvos" && c.v === 1 && (c.op === "=" || c.op === "<=")));
+      if (!r.id || r.id === "tackle") continue;
+      seen.add(r.id);
+      if (r.off) continue;
+      const onlyOne = Boolean(
+        r.se?.some((c) => c.se === "alvos" && c.v === 1 && (c.op === "=" || c.op === "<="))
+      );
       out.push(onlyOne ? `${r.id}=1` : r.id);
+    }
+    // Exact PokéHunt Qt() rule: any unlocked move not listed in lead.gr runs right after lead.gr!
+    for (const id of allNonTackle) {
+      if (!seen.has(id)) out.push(id);
     }
     if (out.length > 0) return out;
   }
-  return getPokemonMoves(lead, false)
-    .filter((m) => m.id !== "tackle")
-    .map((m) => m.id);
+  return allNonTackle;
 }
 
 export function buildHuntAnalysis(

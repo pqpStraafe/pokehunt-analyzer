@@ -3,9 +3,8 @@
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
   "minBridgeVersion": "4.2.0",
   "changelog": [
-    "Modo Dividido Real (Split-Screen no Dock): ao usar o Analisador encaixado na lateral, a janela do PokéHunt desliza automaticamente para a esquerda — 'Esta Sessão', o Chat, o Ouro e toda a barra superior ficam 100% visíveis sem nada escondido! Inclui divisória arrastável na borda esquerda para ajustar a largura do painel!",
-    "Interface v4.2.0 (Dark & Light Mode): tema claro/escuro com 1 clique, cabeçalho Pokédex sem corte nas 6 abas, layout limpo no modo dock (520 px) e no modo expandido com sidebar lateral Top-12!",
-    "Alerta Inteligente de Ordem de Golpes + 113 Pesos Oficiais de Spawn do Servidor: detecta na hora quanto XP/h está se perdendo pela ordem dos golpes e usa os pesos exatos de spawn do cliente ao vivo do PokéHunt!",
-    "Calibração Automática Blindada (v4): limpa calibrações antigas da v3.6.0, exige ≥ 5 min e ≥ 80 abates antes de auto-calibrar, e sinaliza sessões < 3 min como 'estabilizando' — 100% grátis e somente leitura!"
+    "Correção CRÍTICA nos Golpes ao Vivo (v4.2.1): replicado exatamente o `as(e)` do PokéHunt — antes, quando um Pokémon ao vivo tinha 2 golpes em `gb` (ex.: Gengar S com Shadow Ball + Dream Eater), o simulador descartava os outros 3 golpes em área do learnset (Night Shade, Shadow Punch, Lick), cortando a XP/h pela metade (249k → ~520k) e sugerindo titulares piores! Agora TODOS os 5 golpes desbloqueados entram na conta!",
+    "Modo Dividido Real (Split-Screen no Dock): ao usar o Analisador encaixado na lateral, a janela do PokéHunt desliza automaticamente para a esquerda — 'Esta Sessão', o Chat e a barra superior ficam 100% visíveis sem nada escondido, com divisória arrastável!",
+    "Interface Dark & Light Mode + Alerta Inteligente de Ordem de Golpes + 113 Pesos Oficiais de Spawn do Servidor — 100% grátis e somente leitura!"
   ]
 }

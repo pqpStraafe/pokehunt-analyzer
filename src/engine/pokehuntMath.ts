@@ -533,33 +533,57 @@ export function calcMoveDamage(
 
 export function getPokemonMoves(mon: PokeMon, forBattle = false): MoveData[] {
   const sp = getSpecies(mon.sp);
-  const ids: string[] = [];
-  const addId = (id: string) => {
-    if (!DB.moves[id]) return;
-    if (forBattle && EXCLUDED_COMBAT_MOVES.has(id)) return;
-    if (!ids.includes(id)) ids.push(id);
-  };
+  const isValid = (id: string) =>
+    Boolean(DB.moves[id]) &&
+    id !== "tackle" &&
+    (!forBattle || !EXCLUDED_COMBAT_MOVES.has(id));
 
-  if (mon.gb && mon.gb.length > 0) {
-    for (const id of mon.gb) addId(id);
-  } else {
-    const srcLearnset = sp.huntLearnset ?? sp.learnset ?? [];
-    const sorted = [...srcLearnset].sort((a, b) => a[0] - b[0]);
-    for (const [lv, id] of sorted) {
-      if (lv <= mon.lv && id !== "tackle") {
-        addId(id);
-        if (ids.length >= 5) break;
-      }
+  // Exact PokéHunt `as(e)` + `O1(e)` + `C1(sp, lv, list)` (`chunk-ROYBPCOJ.js`, T1 = true, pe = 5):
+  // In live PokéHunt, `mon.gb` ONLY stores the 2 base moves (`xa = 3` incl. tackle) while `as(e)`
+  // ALWAYS merges the species' unlocked learnset (`W(sp, lv)`) + `mon.gk` on top of `mon.gb`,
+  // then caps to 5 non-tackle moves (`pe = 5`) prioritizing the species' current learnset!
+  const srcLearnset = sp.huntLearnset ?? sp.learnset ?? [];
+  const learnsetIds: string[] = [];
+  for (const [lv, id] of [...srcLearnset].sort((a, b) => a[0] - b[0])) {
+    if (lv <= mon.lv && isValid(id) && !learnsetIds.includes(id)) {
+      learnsetIds.push(id);
     }
   }
-  if (mon.gk) {
-    for (const id of mon.gk) addId(id);
+  const learnsetSet = new Set(learnsetIds);
+
+  const nonTackle: string[] = [];
+  const addNonTackle = (id: string) => {
+    if (isValid(id) && !nonTackle.includes(id)) nonTackle.push(id);
+  };
+
+  // 1. Base moves from mon.gb (Le(e))
+  if (mon.gb && mon.gb.length > 0) {
+    for (const id of mon.gb) addNonTackle(id);
   }
-  if (DB.moves["tackle"] && !ids.includes("tackle")) {
-    ids.unshift("tackle");
+  // 2. All species learnset moves unlocked up to mon.lv (O1(e) -> W(sp, lv))
+  for (const id of learnsetIds) addNonTackle(id);
+  // 3. Any extra/rerolled moves in mon.gk (O1(e) -> e.gk)
+  if (mon.gk && mon.gk.length > 0) {
+    for (const id of mon.gk) addNonTackle(id);
   }
 
+  // 4. Exact PokéHunt C1() 5-move cap (`pe = 5`): prioritize current learnset over stale legacy gb/gk
+  let capped = nonTackle;
+  if (nonTackle.length > 5) {
+    const keep = new Set(
+      nonTackle
+        .map((id, idx) => ({ id, idx, rank: learnsetSet.has(id) ? 1 : 2 }))
+        .sort((a, b) => a.rank - b.rank || a.idx - b.idx)
+        .slice(0, 5)
+        .map((x) => x.id)
+    );
+    capped = nonTackle.filter((id) => keep.has(id));
+  }
+
+  const ids = DB.moves["tackle"] ? ["tackle", ...capped] : [...capped];
   const list = ids.map((id) => DB.moves[id]).filter(Boolean);
+
+  // 5. Exact Ge(..., mon.og) custom bar order
   if (mon.og && mon.og.length > 0) {
     const orderMap = new Map(mon.og.map((id, i) => [id, i]));
     list.sort((a, b) => {

@@ -158,7 +158,7 @@ function computeStateFingerprint(p: PlayerState): string {
     p.party
       .map(
         (m) =>
-          `${m.uid}:${m.sp}:${m.lv}:${Math.floor((m.xp ?? 0) / 25)}:${m.fu ?? 0}:${m.rf ?? 0}:${m.sh ? 1 : 0}:${m.ms ? 1 : 0}:${m.fv ? 1 : 0}:${m.fd ? 1 : 0}:${m.lockTier ? 1 : 0}:${m.nk ?? ""}:${JSON.stringify(m.gr ?? [])}`
+          `${m.uid}:${m.sp}:${m.lv}:${Math.floor((m.xp ?? 0) / 25)}:${m.fu ?? 0}:${m.rf ?? 0}:${m.sh ? 1 : 0}:${m.ms ? 1 : 0}:${m.fv ? 1 : 0}:${m.fd ? 1 : 0}:${m.lockTier ? 1 : 0}:${m.nk ?? ""}:${(m.gb ?? []).join(".")}:${(m.og ?? []).join(".")}:${JSON.stringify(m.gr ?? [])}`
       )
       .join(","),
     hashMons(p.box, false),
@@ -213,7 +213,7 @@ function computeSimStructuralKey(p: PlayerState): string {
     p.party
       .map(
         (m) =>
-          `${m.uid}:${m.sp}:${m.lv}:${m.fu ?? 0}:${m.rf ?? 0}:${m.sh ? 1 : 0}:${m.ms ? 1 : 0}:${m.fv ? 1 : 0}:${m.fd ? 1 : 0}:${m.lockTier ? 1 : 0}:${m.nk ?? ""}:${JSON.stringify(m.gr ?? [])}`
+          `${m.uid}:${m.sp}:${m.lv}:${m.fu ?? 0}:${m.rf ?? 0}:${m.sh ? 1 : 0}:${m.ms ? 1 : 0}:${m.fv ? 1 : 0}:${m.fd ? 1 : 0}:${m.lockTier ? 1 : 0}:${m.nk ?? ""}:${(m.gb ?? []).join(".")}:${(m.og ?? []).join(".")}:${JSON.stringify(m.gr ?? [])}`
       )
       .join(","),
     hashMons(p.box, false),
