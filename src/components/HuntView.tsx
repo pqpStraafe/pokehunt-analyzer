@@ -840,13 +840,15 @@ export const HuntView: React.FC<Props> = ({
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="inline-flex items-center gap-1.5 font-extrabold text-slate-900">
-                <Activity className="h-3.5 w-3.5 text-emerald-600" />
-                <span className="num">{sessMins} min</span>
-                {activePartyLeadMon ? `, com ${formatMonLabel(activePartyLeadMon)} em campo` : ""}
+                <Activity className="h-3.5 w-3.5 shrink-0 text-emerald-600" />
+                <span className="num">
+                  {sessMins} min
+                  {activePartyLeadMon ? `, com ${formatMonLabel(activePartyLeadMon)} em campo` : ""}
+                </span>
               </span>
 
               {player.party.length > 0 && (
-                <span className="inline-flex items-center gap-0.5 rounded-lg bg-white/80 px-1.5 py-0.5 ring-1 ring-emerald-500/20">
+                <span className="inline-flex items-center gap-0.5 rounded-lg bg-slate-100/80 px-1.5 py-0.5 ring-1 ring-emerald-500/20">
                   {player.party.slice(0, 6).map((pm) => (
                     <img
                       key={pm.uid}
@@ -1184,13 +1186,19 @@ export const HuntView: React.FC<Props> = ({
               docked ? "p-4" : "p-5 sm:p-6"
             }`}
           >
-            {/* Clean Top Row — Zero Badge Soup */}
-            <div className="flex flex-wrap items-start justify-between gap-3">
+            {/* Clean Top Row — Never Squishes in Docked (560px) or Mobile! */}
+            <div
+              className={
+                docked
+                  ? "flex flex-col gap-3"
+                  : "flex flex-col gap-3 lg:flex-row lg:items-start lg:justify-between"
+              }
+            >
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h1
                     className={`font-black tracking-tight text-slate-950 ${
-                      docked ? "text-xl" : "text-2xl sm:text-[28px] leading-tight"
+                      docked ? "text-xl leading-snug" : "text-2xl sm:text-[28px] leading-tight"
                     }`}
                   >
                     {hunt.name}
@@ -1279,13 +1287,13 @@ export const HuntView: React.FC<Props> = ({
               </div>
 
               {/* Objective + Bench Policy Segmented Controls */}
-              <div className="flex flex-wrap items-center gap-1.5">
+              <div className="flex shrink-0 flex-wrap items-center gap-1.5">
                 <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
                   {GOAL_LABELS.map((g) => (
                     <button
                       key={g.id}
                       onClick={() => onGoalChange(g.id)}
-                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                      className={`whitespace-nowrap rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
                         goal === g.id
                           ? "bg-slate-900 text-white shadow-2xs"
                           : "text-slate-600 hover:text-slate-900"
@@ -1301,7 +1309,7 @@ export const HuntView: React.FC<Props> = ({
                     onBenchPolicyChange(benchPolicy === "max_xp" ? "high_level" : "max_xp")
                   }
                   title="No PokéHunt, Pokémon no banco nunca apanham e dão 100% da passiva/sinergia em qualquer nível! Só use 'Nv Alto' se quiser reservas prontos para Auto-Switch."
-                  className={`rounded-xl border px-2.5 py-1 text-[11px] font-bold transition ${
+                  className={`whitespace-nowrap rounded-xl border px-2.5 py-1 text-[11px] font-bold transition ${
                     benchPolicy === "max_xp"
                       ? "border-blue-300 bg-blue-50 text-blue-700"
                       : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"

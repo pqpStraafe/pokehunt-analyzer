@@ -870,17 +870,17 @@ export function App() {
     <div className="min-h-screen transition-colors duration-150" style={{ backgroundColor: "var(--ph-canvas)", color: "var(--ph-text)" }}>
       {/* Sleek Pokédex-Inspired Sticky Header */}
       <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 shadow-2xs backdrop-blur-md">
-        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-5">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-1.5 px-2.5 sm:gap-2 sm:px-5">
           {/* Left: Pokédex Brand + Micro-LEDs + Trainer Status + Tipo do Dia */}
-          <div className="flex shrink-0 items-center gap-2.5">
-            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-rose-600 to-red-700 text-white shadow-sm ring-1 ring-inset ring-white/25">
+          <div className="flex shrink-0 items-center gap-2">
+            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-rose-600 to-red-700 text-white shadow-sm ring-1 ring-inset ring-white/25 sm:h-9 sm:w-9">
               <Sparkles className="h-4 w-4" />
-              <span className="absolute -bottom-0.5 -right-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-sky-400 ring-2 ring-white dark:ring-slate-900" />
+              <span className="absolute -bottom-0.5 -right-0.5 flex h-2.5 w-2.5 items-center justify-center rounded-full bg-sky-400 ring-2 ring-white dark:ring-slate-900 sm:h-3 sm:w-3" />
             </div>
             <div className="leading-tight">
               <div className="flex items-center gap-1.5 text-xs font-black tracking-tight text-slate-950">
                 <span className="hidden sm:inline">PokéHunt Analyzer</span>
-                <span className="sm:hidden">Nv {player.trainerLevel}</span>
+                <span className="num sm:hidden">Nv {player.trainerLevel}</span>
                 <span className="hidden rounded bg-slate-100 px-1 py-0.5 text-[9px] font-bold text-slate-500 sm:inline">
                   v{APP_VERSION}
                 </span>
@@ -901,16 +901,16 @@ export function App() {
                 </span>
                 {player.trainerXpPct !== undefined && (
                   <span
-                    title={`XP do Treinador: ${player.trainerXpPct}% para o Nv ${player.trainerLevel + 1}`}
+                    title={`XP do Treinador: ${player.trainerXpPct}% para o Nv ${player.trainerLevel + 1} · v${APP_VERSION}`}
                     className="num inline-flex items-center gap-1 text-[9px] font-bold text-blue-600"
                   >
-                    <span className="inline-block h-1.5 w-9 overflow-hidden rounded-full bg-slate-200">
+                    <span className="inline-block h-1.5 w-8 overflow-hidden rounded-full bg-slate-200 sm:w-9">
                       <span
                         className="block h-full rounded-full bg-blue-500 transition-all duration-300"
                         style={{ width: `${Math.min(100, Math.max(0, player.trainerXpPct))}%` }}
                       />
                     </span>
-                    {Math.floor(player.trainerXpPct)}%
+                    <span className="hidden sm:inline">{Math.floor(player.trainerXpPct)}%</span>
                   </span>
                 )}
                 {dayTypes.length > 0 && !docked && (
@@ -937,35 +937,37 @@ export function App() {
             </div>
           </div>
 
-          {/* Center: 6 Clean Segmented Tabs */}
-          <nav className="flex items-center gap-0.5 overflow-x-auto rounded-xl border border-slate-200/80 bg-slate-100 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {/* Center: 6 Clean Segmented Tabs — Fits 100% Without Clipping in 560px Dock Mode */}
+          <nav className="flex min-w-0 items-center gap-0.5 overflow-x-auto rounded-xl border border-slate-200/80 bg-slate-100 p-0.5 sm:p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {[
-              { id: "hunts" as const, label: "Caçar", icon: <Compass className="h-3.5 w-3.5" /> },
-              { id: "roster" as const, label: "Meus", icon: <Users className="h-3.5 w-3.5" /> },
-              { id: "meta" as const, label: "Meta & Tiers", icon: <Trophy className="h-3.5 w-3.5" /> },
-              { id: "progress" as const, label: "Progresso", icon: <Award className="h-3.5 w-3.5" /> },
+              { id: "hunts" as const, label: "Caçar", shortLabel: "Caçar", icon: <Compass className="h-3.5 w-3.5" /> },
+              { id: "roster" as const, label: "Meus", shortLabel: "Meus", icon: <Users className="h-3.5 w-3.5" /> },
+              { id: "meta" as const, label: "Meta & Tiers", shortLabel: "Meta", icon: <Trophy className="h-3.5 w-3.5" /> },
+              { id: "progress" as const, label: "Progresso", shortLabel: "Prog.", icon: <Award className="h-3.5 w-3.5" /> },
               {
                 id: "advisor" as const,
                 label: "Plano",
+                shortLabel: "Plano",
                 icon: <Lightbulb className="h-3.5 w-3.5" />,
                 badge: highAdviceCount,
               },
-              { id: "simulator" as const, label: "Simulador", icon: <FlaskConical className="h-3.5 w-3.5" /> },
+              { id: "simulator" as const, label: "Simulador", shortLabel: "Sim", icon: <FlaskConical className="h-3.5 w-3.5" /> },
             ].map((t) => (
               <button
                 key={t.id}
                 onClick={() => setTab(t.id)}
                 title={t.label}
-                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-all sm:px-3 ${
+                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-[11px] font-bold transition-all sm:gap-1.5 sm:px-3 sm:text-xs ${
                   tab === t.id
                     ? "bg-white text-slate-950 shadow-xs ring-1 ring-slate-200/80"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
                 <span className={tab === t.id ? "text-blue-600" : ""}>{t.icon}</span>
-                <span className={tab === t.id ? "inline" : "hidden sm:inline"}>{t.label}</span>
+                <span className={tab === t.id ? "inline sm:hidden" : "hidden"}>{t.shortLabel}</span>
+                <span className="hidden sm:inline">{t.label}</span>
                 {t.badge !== undefined && t.badge > 0 && (
-                  <span className="num rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] leading-none font-extrabold text-white">
+                  <span className="num rounded-full bg-rose-500 px-1 py-0.5 text-[9px] leading-none font-extrabold text-white sm:px-1.5 sm:text-[10px]">
                     {t.badge}
                   </span>
                 )}
@@ -974,21 +976,21 @@ export function App() {
           </nav>
 
           {/* Right: Theme Toggle + Compact Live Pill + Dock + Close */}
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-1.5">
             <button
               type="button"
               onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
               title={theme === "dark" ? "Mudar para Tema Claro" : "Mudar para Modo Noturno"}
               aria-label="Alternar tema claro/escuro"
-              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-100 hover:text-slate-950"
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-100 hover:text-slate-950 sm:h-8 sm:w-8"
             >
-              {theme === "dark" ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+              {theme === "dark" ? <Sun className="h-3.5 w-3.5 text-amber-400 sm:h-4 sm:w-4" /> : <Moon className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
             </button>
 
             <button
               onClick={() => setConnectOpen(true)}
-              title="100% somente leitura (sem automação) · Conectar / Compartilhar / JSON"
-              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${
+              title={`PokéHunt Analyzer v${APP_VERSION} · 100% somente leitura · Conectar / Compartilhar / JSON`}
+              className={`inline-flex h-7 items-center gap-1.5 rounded-lg border px-2 text-xs font-bold transition sm:h-8 sm:px-2.5 ${
                 player.source === "live"
                   ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                   : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -1022,14 +1024,14 @@ export function App() {
                       ? "Expandir painel (1080px)"
                       : "Modo Dock lateral (560px — ver jogo ao vivo · Alt+A abre/fecha)"
                   }
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900 sm:h-8 sm:w-8"
                 >
-                  {docked ? <PanelRightOpen className="h-4 w-4" /> : <PanelRightClose className="h-4 w-4" />}
+                  {docked ? <PanelRightOpen className="h-3.5 w-3.5 sm:h-4 sm:w-4" /> : <PanelRightClose className="h-3.5 w-3.5 sm:h-4 sm:w-4" />}
                 </button>
                 <button
                   onClick={() => sendLiveCommand({ kind: "close-drawer" })}
                   title="Fechar Analisador (Esc ou Alt+A)"
-                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
+                  className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100 sm:h-8 sm:w-8"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
