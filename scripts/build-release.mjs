@@ -184,9 +184,9 @@ const indexHtml = `<!doctype html>
       <div class="pill"><span class="dot"></span> PokéHunt Analyzer · v${escapeHtml(version)} · 100% Somente Leitura (Sem Automação)</div>
       <h1>O Analisador ao Vivo do PokéHunt</h1>
       <p class="sub">
-        100% grátis, 100% somente leitura e dentro das regras do jogo (zero automação). Otimizador de comps híbridas com autocalibração local,
-        comparador "Ver o meu de agora" com horário exato de level-up, Capturas ao vivo com raridade de IV, Mercado multipágina,
-        Nota 0–10 + Radar, Tier List por Nível e simulador de 300 lutas para Ginásios, Desafiantes e Liga!
+        Atualizado para a <strong>V0.57</strong> (233 caçadas e 60 espécies rebalanceadas). 100% grátis e 100% somente leitura (zero automação).
+        Simulador golpe a golpe com degrau de velocidade (+21% caminhada vs ≥3%), volta de 60 s, calibração física por mapa ("Acertar com o jogo"),
+        Capturas ao vivo + raridade de IV, Mercado multipágina, Nota 0–10 + Radar, Tier List por Nível e 300 lutas em Ginásios/Liga!
       </p>
       <div class="hero-actions">
         <a class="btn btn-primary" href="./pokehunt-analyzer.user.js">⚡ Instalar em 1 Clique (Auto-Update)</a>

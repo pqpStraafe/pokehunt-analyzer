@@ -1,5 +1,7 @@
 import React, { useEffect, useMemo, useState } from "react";
 import {
+  BookOpen,
+  Calculator,
   Calendar,
   CheckCircle2,
   Crown,
@@ -30,7 +32,17 @@ import type {
   LiveMetaState,
   PlacarCategory,
 } from "../engine/liveMetaTypes";
-import { DB, getSpecies, getSpriteUrl, tierOf, TYPE_PT } from "../engine/pokehuntMath";
+import {
+  DB,
+  PASSIVE_SHORT_PT,
+  TYPE_PT,
+  calcAttackIntervalMs,
+  getLiveEvolutions,
+  getRequiredEvolutionStone,
+  getSpecies,
+  getSpriteUrl,
+  tierOf,
+} from "../engine/pokehuntMath";
 import { computeLevelTierList, scorePokemon0to10 } from "../engine/pokemonScore";
 import type { PlayerState, PokemonTier, PokeMon } from "../engine/types";
 import { TIER_COLORS, formatDec, formatInt, formatXpCompact, getTypeTheme } from "../utils/format";
@@ -138,7 +150,7 @@ interface Props {
   onClearMarket?: () => void;
 }
 
-type SubTab = "leaderboard" | "tierlist" | "market" | "events";
+type SubTab = "leaderboard" | "tierlist" | "market" | "events" | "species" | "calc";
 type TierSubMode = "byLevel" | "carries" | "boss" | "bench" | "brackets" | "types";
 type MarketSortMode = "nota" | "preco" | "custo_beneficio" | "pechincha";
 
@@ -175,6 +187,9 @@ export const MetaRankingView: React.FC<Props> = ({
   const [tierOwnedOnly, setTierOwnedOnly] = useState(false);
   const [marketSort, setMarketSort] = useState<MarketSortMode>("nota");
   const [marketFilter, setMarketFilter] = useState("");
+  const [speciesSearch, setSpeciesSearch] = useState("");
+  const [speciesTypeFilter, setSpeciesTypeFilter] = useState("all");
+  const [speciesSort, setSpeciesSort] = useState<"dex" | "atk" | "spa" | "spe" | "hp" | "bst">("dex");
   const [inspectedMarketMon, setInspectedMarketMon] = useState<{
     mon: PokeMon;
     title: string;
@@ -427,6 +442,8 @@ export const MetaRankingView: React.FC<Props> = ({
             { id: "market" as const, label: "Análise Mercado", icon: <Store className="h-3.5 w-3.5" /> },
             { id: "leaderboard" as const, label: "Leaderboard ao Vivo", icon: <Trophy className="h-3.5 w-3.5" /> },
             { id: "events" as const, label: "Eventos & Hoje", icon: <Calendar className="h-3.5 w-3.5" /> },
+            { id: "species" as const, label: "Espécies (V0.57)", icon: <BookOpen className="h-3.5 w-3.5" /> },
+            { id: "calc" as const, label: "Cálculo", icon: <Calculator className="h-3.5 w-3.5" /> },
           ].map((t) => (
             <button
               key={t.id}
@@ -1890,7 +1907,7 @@ export const MetaRankingView: React.FC<Props> = ({
                   • <strong>Refino (+3 base em tudo, exceto Vel.):</strong> custo total para +N é <code>N³</code> Rare Candies (<strong>+1 = 1 candy</strong>, <strong>+2 = 8</strong>, <strong>+3 = 27</strong>). Sempre faça +1 e +2 antes de arriscar fusões +4/+5!
                 </li>
                 <li>
-                  • <strong>Fusão (+5% multiplicativo):</strong> chances 50% (+1), 40% (+2), 30% (+3), 20% (+4), 15% (+5). Shiny ganha +1 no teto (A vai até +5; S continua +10).
+                  • <strong>Fusão (+5% multiplicativo):</strong> chances 50% (+1), 40% (+2), 30% (+3), 20% (+4), 15% (+5), 10% (+6 a +10). Na <strong>V0.57</strong>, a fusão vai até <strong>+10 em todos os Tiers</strong>!
                 </li>
                 <li>
                   • <strong>Ticket Místico (1/100k):</strong> só abra com <strong>Master Ball (100%)</strong> — Ultra Ball tem apenas <strong>2%</strong> de chance!
@@ -1914,6 +1931,220 @@ export const MetaRankingView: React.FC<Props> = ({
                   ))}
                 </div>
               )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= 5. ESPÉCIES KANTO (V0.57) ================= */}
+      {sub === "species" && (() => {
+        const qNorm = speciesSearch
+          .trim()
+          .toLowerCase()
+          .normalize("NFD")
+          .replace(/[\u0300-\u036f]/g, "");
+        const list = DB.species
+          .filter((s) => {
+            if (speciesTypeFilter !== "all" && !s.types.includes(speciesTypeFilter)) return false;
+            if (!qNorm) return true;
+            const hay = `${s.name} ${s.id} #${s.dex} ${s.types.map((t) => `${t} ${TYPE_PT[t] ?? ""}`).join(" ")} ${s.passive ? PASSIVE_SHORT_PT[s.passive.k] ?? s.passive.k : ""}`
+              .toLowerCase()
+              .normalize("NFD")
+              .replace(/[\u0300-\u036f]/g, "");
+            return hay.includes(qNorm);
+          })
+          .sort((a, b) => {
+            if (speciesSort === "atk") return b.atk - a.atk || b.spe - a.spe;
+            if (speciesSort === "spa") return b.spa - a.spa || b.spe - a.spe;
+            if (speciesSort === "spe") return b.spe - a.spe || Math.max(b.atk, b.spa) - Math.max(a.atk, a.spa);
+            if (speciesSort === "hp") return b.hp - a.hp;
+            if (speciesSort === "bst") return (b.hp + b.atk + b.def + b.spa + b.spd + b.spe) - (a.hp + a.atk + a.def + a.spa + a.spd + a.spe);
+            return a.dex - b.dex;
+          });
+
+        return (
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h2 className="text-base font-extrabold text-slate-950">
+                    Espécies de Kanto — Dados Oficiais V0.57 ({list.length}/151)
+                  </h2>
+                  <p className="text-xs text-slate-500">
+                    Inclui os 60 Pokémon rebalanceados na V0.57, a nova velocidade de ataque (2,3 s − 5 ms/Vel) e as passivas atualizadas (incl. Ouro no Meowth/Persian e Dreno no Parasect).
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <input
+                    type="text"
+                    value={speciesSearch}
+                    onChange={(e) => setSpeciesSearch(e.target.value)}
+                    placeholder="Buscar nome, tipo ou passiva..."
+                    className="w-48 rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs text-slate-800 outline-none focus:border-blue-500"
+                  />
+                  <select
+                    value={speciesTypeFilter}
+                    onChange={(e) => setSpeciesTypeFilter(e.target.value)}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold text-slate-700"
+                  >
+                    <option value="all">Todos os tipos</option>
+                    {Object.entries(TYPE_PT).map(([k, label]) => (
+                      <option key={k} value={k}>
+                        {label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={speciesSort}
+                    onChange={(e) => setSpeciesSort(e.target.value as typeof speciesSort)}
+                    className="rounded-lg border border-slate-300 bg-white px-2 py-1.5 text-xs font-bold text-slate-700"
+                  >
+                    <option value="dex">Ordem: #Dex</option>
+                    <option value="spa">Maior SpA</option>
+                    <option value="atk">Maior Atk</option>
+                    <option value="spe">Maior Vel</option>
+                    <option value="hp">Maior HP</option>
+                    <option value="bst">Maior Total</option>
+                  </select>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-slate-200 bg-slate-50 text-[10px] font-bold uppercase text-slate-500">
+                    <tr>
+                      <th className="px-2.5 py-2">Espécie</th>
+                      <th className="px-2 py-2">Tipos</th>
+                      <th className="px-2 py-2 text-right">HP</th>
+                      <th className="px-2 py-2 text-right">Atk</th>
+                      <th className="px-2 py-2 text-right">SpA</th>
+                      <th className="px-2 py-2 text-right">Vel (Atq)</th>
+                      <th className="px-2 py-2">Passiva</th>
+                      <th className="px-2 py-2">Evolução</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100">
+                    {list.map((s) => {
+                      const owned = ownedBySpecies.get(s.id);
+                      const intSec = calcAttackIntervalMs({ uid: -1, sp: s.id, lv: 50 }) / 1000;
+                      const evos = getLiveEvolutions(s.id);
+                      return (
+                        <tr key={s.id} className="hover:bg-slate-50/80">
+                          <td className="px-2.5 py-1.5">
+                            <div className="flex items-center gap-2">
+                              <img
+                                src={getSpriteUrl(s.id)}
+                                alt={s.name}
+                                className="pixel-sprite h-7 w-7 shrink-0 object-contain"
+                                loading="lazy"
+                              />
+                              <div className="flex items-center gap-1 font-extrabold text-slate-900">
+                                <span className="text-[10px] font-semibold text-slate-400">#{s.dex}</span>
+                                <span>{s.name}</span>
+                                {owned && (
+                                  <span className={`rounded px-1 py-0.5 text-[9px] font-black ${TIER_COLORS[owned.tier]}`}>
+                                    {owned.tier}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+                          </td>
+                          <td className="px-2 py-1.5">
+                            <div className="flex flex-wrap gap-1">
+                              {s.types.map((t) => {
+                                const th = getTypeTheme(t);
+                                return (
+                                  <span
+                                    key={t}
+                                    style={{ backgroundColor: th.badgeBg, color: th.badgeText }}
+                                    className="rounded px-1.5 py-0.5 text-[10px] font-extrabold"
+                                  >
+                                    {TYPE_PT[t] ?? t}
+                                  </span>
+                                );
+                              })}
+                            </div>
+                          </td>
+                          <td className="px-2 py-1.5 text-right font-semibold text-slate-700">{s.hp}</td>
+                          <td className={`px-2 py-1.5 text-right font-bold ${s.atk >= 110 ? "text-blue-700" : "text-slate-700"}`}>{s.atk}</td>
+                          <td className={`px-2 py-1.5 text-right font-bold ${s.spa >= 110 ? "text-indigo-700" : "text-slate-700"}`}>{s.spa}</td>
+                          <td className="px-2 py-1.5 text-right whitespace-nowrap text-slate-700">
+                            <span className="font-bold">{s.spe}</span>{" "}
+                            <span className="text-[10px] text-slate-400">({formatDec(intSec, 2)}s)</span>
+                          </td>
+                          <td className="px-2 py-1.5 text-[11px] font-semibold text-slate-700">
+                            {s.passive
+                              ? `${PASSIVE_SHORT_PT[s.passive.k] ?? s.passive.k}${s.passive.k === "fantasma" ? "" : ` +${s.passive.v}%`}`
+                              : "—"}
+                          </td>
+                          <td className="px-2 py-1.5 text-[11px] text-slate-600">
+                            {evos.length === 0
+                              ? "Final"
+                              : evos
+                                  .map((e) => {
+                                    const stone = getRequiredEvolutionStone(e.to);
+                                    const tName = getSpecies(e.to).name;
+                                    return stone
+                                      ? `${tName} (${stone === "token" ? "Token" : `Pedra ${stone}`})`
+                                      : `${tName} (Nv ${e.level ?? "?"})`;
+                                  })
+                                  .join(", ")}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          </div>
+        );
+      })()}
+
+      {/* ================= 6. CÁLCULO — DE ONDE SAEM OS NÚMEROS ================= */}
+      {sub === "calc" && (
+        <div className="space-y-4">
+          <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-2xs space-y-4">
+            <div>
+              <h2 className="text-lg font-black text-slate-950">
+                De onde saem os números (Motor V0.57)
+              </h2>
+              <p className="mt-1 text-xs text-slate-600">
+                Transparência total: todas as fórmulas foram extraídas do próprio cliente V0.57 do PokéHunt (atualizado em 29/12/2026) e conferidas contra 36 sessões reais em jogo (erro médio ponderado de <strong>~3,9%</strong>).
+              </p>
+            </div>
+
+            <div className="grid gap-3 md:grid-cols-2">
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5 text-xs text-slate-700">
+                <h3 className="font-extrabold text-slate-950">⚔️ A luta é simulada golpe a golpe</h3>
+                <p>• Dano fixo por golpe (média oficial do jogo) e <strong>crítico dobra o golpe inteiro</strong>.</p>
+                <p>• <strong>Vantagem de nível:</strong> cada nível acima do selvagem dá <strong>+7% de dano</strong> (até 10 níveis); cada nível abaixo tira ~9% (1 a 5) e cai forte a partir do 6º.</p>
+                <p>• <strong>Estabilidade 100% / 97%:</strong> a luta é a média do dano cheio e com −3%, evitando que times que só matam por um fio pareçam melhores do que times com folga.</p>
+                <p>• <strong>1º golpe em área</strong> pega menos alvos (bando espalhado); do 2º em diante pega o bando inteiro.</p>
+                <p>• <strong>Alfas (1 em 22):</strong> 2,5× HP e 2× XP · <strong>Chefe (a cada 300 abates):</strong> ~6,5× HP e 4× XP, pausando a volta.</p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5 text-xs text-slate-700">
+                <h3 className="font-extrabold text-slate-950">👟 Degrau de velocidade & volta de 60 s</h3>
+                <p>• <strong>O treinador anda em degraus:</strong> com 0–2% de velocidade no time ele demora <strong>+21% a mais</strong> entre bandos. Com <strong>3–4%</strong> (ex: 1 Arcanine, Dodrio, Pidgeot, Dugtrio, Fearow, Jolteon ou 2 Voador/Normal no banco) entra no passo rápido — e acima disso até 25% quase não muda.</p>
+                <p>• <strong>Volta e respawn (60 s):</strong> cada mapa é uma volta de ~8 bandos; bando morto só volta em 60 s (63–73 s em rotas/safári abertos). Time rápido demais acha pontos vazios (<code>⚡ Sobra dano</code> — prefira Psíquico XP no banco!).</p>
+                <p>• <strong>Velocidade de ataque V0.57:</strong> seu Pokémon ataca a cada <code>2,3 s − 5 ms × Vel</code> (1,2 s a 2,4 s); selvagens seguem a fórmula antiga.</p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5 text-xs text-slate-700">
+                <h3 className="font-extrabold text-slate-950">🗺️ Suas sessões ensinam o mapa</h3>
+                <p>• 14 caçadas populares já vêm <strong>medidas em jogo na V0.57</strong>; nas outras 225, estimamos o caminho pela tabela oficial do servidor.</p>
+                <p>• Quando você caça ≥ 3 min ao vivo ou usa <strong>Acertar com o jogo</strong> (com tempo, abates e XP/h de ~10 min), descontamos o tempo da luta e aprendemos o caminho físico do mapa — <strong>passando a valer pra qualquer outro time seu</strong> (derrubando o erro de ~19% pra ~6%!).</p>
+                <p>• Tudo fica salvo apenas no seu navegador, sem servidor externo.</p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-3.5 space-y-1.5 text-xs text-slate-700">
+                <h3 className="font-extrabold text-slate-950">📈 Previsão 15 níveis, XP raw & 100% Somente Leitura</h3>
+                <p>• <strong>Até que nível vale ficar:</strong> re-simula os próximos 15 níveis evoluindo automaticamente apenas evoluções por nível (sem assumir pedras/tokens) e mantendo a caçada enquanto nenhuma outra passar de <strong>+5%</strong>.</p>
+                <p>• <strong>XP raw:</strong> rendimento cru do local (com alfas, chefes e pontos brilhantes +9%), antes de Premium, Pergaminho, Árvore, sinergia XP e multiplicador de diferença de nível.</p>
+                <p>• <strong>Tempo pro próximo nível:</strong> usa a velocidade real em que o XP faltante desceu nos últimos 15 minutos, reiniciando ao trocar time, caçada ou bônus.</p>
+                <p>• <strong>100% Somente Leitura:</strong> nunca envia comandos no jogo nem faz automação — só lê passivamente os dados da sua sessão.</p>
+              </div>
             </div>
           </div>
         </div>

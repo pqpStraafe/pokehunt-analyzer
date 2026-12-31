@@ -12,6 +12,7 @@ import {
   calcMoveDamage,
   calcPokehuntForce,
   calcTrainerTreeBonuses,
+  calcWildAttackIntervalMs,
   calcXpLevelMult,
   effectiveLevelOf,
   evaluateTeamSynergies,
@@ -50,6 +51,15 @@ interface SimCoreOutput {
   risk: RiskLevel;
   riskScore: number;
   respawnCapped: boolean;
+  walkStepActive: boolean;
+  walkSecBetweenPacks: number;
+  lapTimeSec: number;
+  respawnSec: number;
+  fightSecPerPack: number;
+  bossSecPerPack: number;
+  walkStepMult: number;
+  xpPerKillEff: number;
+  packAvg: number;
   effectiveDps: number;
   moveRecommendations: MoveRecommendation[];
 }
@@ -61,16 +71,41 @@ interface CachedHuntStats {
   avgWildAtk: number;
   xpPerKillBase: number;
   packAvg: number;
-  baselineDps: number;
-  walkSecBase: number;
-  combatFloorSec: number;
-  combatScalableSec: number;
+  baseWalkSecPerPack: number;
+  packsPerLap: number;
+  respawnSec: number;
+  measuredInGame: boolean;
   spawnSpecies: { sp: SpeciesData; weight: number; wildHp: number }[];
   spawnIds: string[];
   weakTypes: string[]; // attack types with >= 1.65x weighted effectiveness against this hunt
 }
 
-// Exact PokéHunt wild damage multiplier curve (`Ms` in chunk-core-full.mjs)
+// Official V0.57 glowing spots average XP boost ("pontos que acendem: 8% a 12% de XP a mais")
+const GLOWING_SPOTS_XP_MULT = 1.09;
+
+// Real-game measured fast-step walking seconds between packs (V0.57, 36 sessions / 6h12m)
+export const MEASURED_V057_WALK_SEC: Record<string, number> = {
+  "bonelord-hunt": 7.93, // Silph Co. 3F (275 min)
+  "cyclops-hunt": 8.50, // Pokémon Mansion 2F (19 min)
+  "green-djinn-hunt-folhas": 7.24, // Route 7 no outono (14 min)
+  "swampling-hunt-folhas": 21.64, // Route 6 no outono (5 min)
+  "blue-djinn-hunt-noite": 11.27, // Sevault Canyon à noite (4 min)
+  "yalahar-elf-hunt": 13.33, // Route 25 (4 min)
+  "scarab-hunt-folhas": 8.54, // Safari Zone North no outono (16 min)
+  "tortoise-hunt-aurora": 14.53, // Treasure Beach ao amanhecer (4 min)
+  "amazon-hunt-folhas": 7.93, // Five Isle Meadow no outono (5 min)
+  "orc-hunt-nevoa": 15.21, // Route 4 na névoa (3 min)
+  "gloom-ghost-wolf-hunt": 11.20, // Route 24 (4 min)
+  "scarab-hunt": 12.21, // Safari Zone North (6 min)
+  "mutated-human-hunt": 13.93, // Seafoam Islands B1F (3 min)
+  "minotaur-hunt-nevoa": 13.72, // Safari Zone na névoa (3 min)
+};
+
+export function isHuntMeasuredInGame(huntId: string): boolean {
+  return huntId in MEASURED_V057_WALK_SEC;
+}
+
+// Exact PokéHunt wild damage multiplier curve (`Ki` in chunk-ROYBPCOJ.js)
 const WILD_DMG_CURVE: [number, number][] = [
   [10, 0.087],
   [12, 0.112],
@@ -87,7 +122,7 @@ const WILD_DMG_CURVE: [number, number][] = [
   [100, 0.068],
 ];
 
-// Exact PokéHunt wild HP multiplier curve (`zs` in chunk-core-full.mjs)
+// Official V0.57 wild HP multiplier curve (`Ii` in chunk-ROYBPCOJ.js)
 const WILD_HP_CURVE: [number, number][] = [
   [10, 11.2],
   [15, 10.67],
@@ -96,13 +131,14 @@ const WILD_HP_CURVE: [number, number][] = [
   [29, 7.78],
   [35, 8.02],
   [40, 10.46],
-  [45, 8.12],
-  [50, 7.73],
-  [60, 8.85],
-  [70, 10.14],
-  [80, 10.77],
-  [90, 9.21],
-  [100, 12.28],
+  [44, 8.59],
+  [45, 6.6],
+  [50, 6.5],
+  [60, 7.63],
+  [70, 8.88],
+  [80, 10.12],
+  [90, 7.87],
+  [100, 11.2],
 ];
 
 function interpCurve(pts: [number, number][], x: number): number {
@@ -123,19 +159,17 @@ const AVG_KANTO = {
     KANTO_REF_SPECIES.reduce((a, s) => a + Math.max(s.atk, s.spa), 0) /
     Math.max(1, KANTO_REF_SPECIES.length),
   intervalMs:
-    KANTO_REF_SPECIES.reduce(
-      (a, s) => a + Math.round(Math.max(1200, Math.min(2400, 2700 - s.spe * 10))),
-      0
-    ) / Math.max(1, KANTO_REF_SPECIES.length),
+    KANTO_REF_SPECIES.reduce((a, s) => a + calcWildAttackIntervalMs(s.spe), 0) /
+    Math.max(1, KANTO_REF_SPECIES.length),
 };
 
-// Exact PokéHunt wild HP (`mg()` * `Pa(zs, huntCalcLv)`)
+// Exact PokéHunt V0.57 wild HP (`Sk()` * `Ia(Ii, huntCalcLv)`)
 function calcExactWildHp(spId: string, wildLv: number, huntCalcLv: number): number {
   const sp = getSpecies(spId);
   const o = Math.min(wildLv, 45) / 45;
   const s = wildLv <= 100 ? wildLv : 100 + (wildLv - 100) / 2;
   const l = (Math.floor((2 * AVG_KANTO.hp * s) / 100) + s + 10) * 6;
-  const d = Math.round(Math.max(1200, Math.min(2400, 2700 - sp.spe * 10)));
+  const d = calcWildAttackIntervalMs(sp.spe);
   const c = sp.hp / AVG_KANTO.hp;
   const p = (Math.max(sp.atk, sp.spa) / AVG_KANTO.top) * (AVG_KANTO.intervalMs / d);
   const b = Math.sqrt(Math.max(0.01, c * p));
@@ -144,15 +178,26 @@ function calcExactWildHp(spId: string, wildLv: number, huntCalcLv: number): numb
   return Math.max(20, Math.round(baseHp * interpCurve(WILD_HP_CURVE, huntCalcLv)));
 }
 
-// Smooth cubic overkill efficiency matching PokéHunt's [0.7, 1.0] damage roll:
-// stays ~95% linear below 0.75× wildHp (so +15% mono-type dmg is NOT artificially crushed!) and smoothly caps at 1× wildHp.
-function applyOverkill(dmg: number, wildHp: number): number {
-  if (wildHp <= 0) return dmg;
-  const r = dmg / wildHp;
-  return dmg / Math.cbrt(1 + r * r * r);
+/**
+ * Exact PokéHunt trainer walk-speed step function ("O treinador anda em degraus"):
+ * - 0%–2% team walk speed: walks ~21% slower between packs (`1.21×`)
+ * - >= 3% team walk speed (e.g. 2 Flying, 2 Normal, or 1 Arcanine/Dodrio/Pidgeot/Dugtrio/Fearow/Jolteon/Rapidash/Aerodactyl):
+ *   snaps into fast walk (`1.00×`); stacking up to 25% barely changes speed further (~3.5% max extra).
+ */
+export function calcWalkStepMult(
+  teamWalkBonus: number,
+  hasGhostLead = false
+): { mult: number; fastStep: boolean } {
+  const ghost = hasGhostLead ? 0.05 : 0;
+  if (teamWalkBonus < 0.025) {
+    const slow = 1.21 - teamWalkBonus * 1.2;
+    return { mult: slow * (1 - ghost), fastStep: false };
+  }
+  const extra = Math.min(0.035, Math.max(0, teamWalkBonus - 0.03) * 0.14);
+  return { mult: (1.0 - extra) * (1 - ghost), fastStep: true };
 }
 
-// 15-species balanced Kanto reference roster for apples-to-apples Xo baselineDps
+// 10-species balanced Kanto reference squad for back-solving per-map walkSec from V0.57 `vt`
 const BASELINE_REF_ROSTER = [
   "charizard",
   "blastoise",
@@ -162,68 +207,147 @@ const BASELINE_REF_ROSTER = [
   "nidoking",
   "alakazam",
   "machamp",
-  "gengar",
-  "rhydon",
   "gyarados",
-  "snorlax",
-  "lapras",
-  "dragonite",
   "arcanine",
 ];
 
-function simReferenceRosterDps(
-  spawnSpecies: { sp: SpeciesData; weight: number; wildHp: number }[],
-  packAvg: number,
-  lv: number
-): number {
-  let totalDps = 0;
-  for (const spId of BASELINE_REF_ROSTER) {
-    const mon: PokeMon = { uid: 0, sp: spId, lv, tier: "B" };
-    const moves = getPokemonMoves(mon);
-    const intervalMs = Math.max(850, calcAttackIntervalMs(mon));
-    const evals = moves.map((mv) => {
-      const acc = mv.acc === 0 || mv.acc >= 100 ? 1 : Math.max(0.5, mv.acc / 100);
-      const critE =
-        1 + (mv.highCrit ? DB.constants.highCrit : DB.constants.baseCrit) * (DB.constants.critMult - 1);
-      let weightedEffDmg = 0;
-      for (const { sp, weight, wildHp } of spawnSpecies) {
-        const raw = calcMoveDamage(mon, mv, sp.types, 0) * critE;
-        weightedEffDmg += applyOverkill(raw, wildHp) * acc * weight;
-      }
-      const avgTargetsHit =
-        mv.targets === 1
-          ? 1
-          : Math.min(mv.targets, Math.max(1, packAvg * (mv.targets === 8 ? 0.68 : 0.82)));
-      return {
-        id: mv.id,
-        totalCastDmg: weightedEffDmg * avgTargetsHit,
-        cdMs: Math.max(intervalMs, mv.cdSec * 1000),
-      };
-    });
-    const nonTackle = evals.filter((m) => m.id !== "tackle").sort((a, b) => b.totalCastDmg - a.totalCastDmg);
-    const tackle = evals.find((m) => m.id === "tackle");
-    const ord = tackle ? [...nonTackle, tackle] : nonTackle;
-    const ready = new Array(ord.length).fill(0);
-    let tot = 0;
-    for (let t = 0; t < 60_000; t += intervalMs) {
-      let picked = -1;
-      for (let i = 0; i < ord.length; i++) {
-        if (ready[i] <= t) {
-          picked = i;
-          break;
-        }
-      }
-      if (picked >= 0) {
-        tot += ord[picked].totalCastDmg;
-        ready[picked] = t + ord[picked].cdMs;
-      }
-    }
-    totalDps += Math.max(1, tot / 60);
-  }
-  return Math.max(1, totalDps / BASELINE_REF_ROSTER.length);
+// Hit-by-hit pack simulation core (exact V0.57 rules: fixed dmg, crit doubles, 1st AoE cast hits fewer,
+// averaged over 1.00x & 0.97x damage, plus 1/22 Alpha 2.5x HP and 1/300 Hunt Boss 6.5x HP!)
+interface MoveSimSpec {
+  id: string;
+  perTarget: number;
+  targets: number;
+  cdSec: number;
+  isTackle: boolean;
 }
 
-// Precompute static hunt stats ONCE per hunt (~45ms total across all 239 hunts!)
+function runPackKillSec(
+  hpArray: number[],
+  nonTackle: MoveSimSpec[],
+  tackle: MoveSimSpec | undefined,
+  intervalSec: number,
+  dmgScale: number,
+  spreadFirstCast: boolean
+): number {
+  const hps = [...hpArray];
+  const readyAt = new Array(nonTackle.length).fill(0);
+  let t = 0;
+  let castNum = 0;
+  while (t < 120) {
+    const alive: number[] = [];
+    for (let i = 0; i < hps.length; i++) {
+      if (hps[i] > 0) alive.push(i);
+    }
+    if (alive.length === 0) break;
+
+    let bestI = -1;
+    let bestScore = -1;
+    for (let i = 0; i < nonTackle.length; i++) {
+      if (readyAt[i] > t + 1e-6) continue;
+      const m = nonTackle[i];
+      const hits =
+        m.targets === 1
+          ? 1
+          : spreadFirstCast && castNum === 0
+            ? Math.max(
+                1,
+                Math.min(m.targets, Math.round(alive.length * (m.targets === 8 ? 0.62 : 0.72)))
+              )
+            : Math.min(m.targets, alive.length);
+      const total = m.perTarget * dmgScale * hits;
+      if (total > bestScore) {
+        bestScore = total;
+        bestI = i;
+      }
+    }
+
+    if (bestI >= 0) {
+      const m = nonTackle[bestI];
+      const hits =
+        m.targets === 1
+          ? 1
+          : spreadFirstCast && castNum === 0
+            ? Math.max(
+                1,
+                Math.min(m.targets, Math.round(alive.length * (m.targets === 8 ? 0.62 : 0.72)))
+              )
+            : Math.min(m.targets, alive.length);
+      const dmg = m.perTarget * dmgScale;
+      for (let k = 0; k < hits && k < alive.length; k++) {
+        hps[alive[k]] -= dmg;
+      }
+      readyAt[bestI] = t + m.cdSec;
+    } else if (tackle) {
+      hps[alive[0]] -= tackle.perTarget * dmgScale;
+    }
+
+    castNum++;
+    if (hps.every((h) => h <= 0)) return t + 0.4;
+    t += intervalSec;
+  }
+  return t;
+}
+
+function simReferenceFightAndBoss(
+  spawnSpecies: { sp: SpeciesData; weight: number; wildHp: number }[],
+  avgWildHp: number,
+  packAvg: number,
+  huntCalcLv: number,
+  refLv: number
+): { fightSecPerPack: number; bossSec: number } {
+  const packCount = Math.max(1, Math.round(packAvg));
+  const normalPack = new Array(packCount).fill(avgWildHp);
+  const alphaPack = [avgWildHp * 2.5, ...new Array(Math.max(0, packCount - 1)).fill(avgWildHp)];
+  const pAlpha = Math.min(1, packCount / 22);
+  const lvMult = 1 / calcCombatLevelScale(huntCalcLv, refLv);
+
+  let sumFight = 0;
+  let sumBoss = 0;
+  for (const spId of BASELINE_REF_ROSTER) {
+    const mon: PokeMon = { uid: 0, sp: spId, lv: refLv, tier: "B" };
+    const intervalSec = Math.max(1.2, calcAttackIntervalMs(mon) / 1000);
+    const moves = getPokemonMoves(mon);
+    const specs: MoveSimSpec[] = moves.map((mv) => {
+      const acc = mv.acc === 0 || mv.acc >= 100 ? 1 : Math.max(0.5, mv.acc / 100);
+      const critE =
+        1 +
+        (mv.highCrit ? DB.constants.highCrit : DB.constants.baseCrit) *
+          (DB.constants.critMult - 1);
+      let perTarget = 0;
+      for (const { sp, weight } of spawnSpecies) {
+        perTarget += calcMoveDamage(mon, mv, sp.types, 0, refLv) * lvMult * critE * acc * weight;
+      }
+      return {
+        id: mv.id,
+        perTarget,
+        targets: mv.targets,
+        cdSec: mv.id === "tackle" ? 0 : Math.max(intervalSec, mv.cdSec),
+        isTackle: mv.id === "tackle",
+      };
+    });
+    const nonTackle = specs.filter((m) => !m.isTackle);
+    const tackle = specs.find((m) => m.isTackle);
+    const nSec =
+      (runPackKillSec(normalPack, nonTackle, tackle, intervalSec, 1.0, true) +
+        runPackKillSec(normalPack, nonTackle, tackle, intervalSec, 0.97, true)) /
+      2;
+    const aSec =
+      (runPackKillSec(alphaPack, nonTackle, tackle, intervalSec, 1.0, true) +
+        runPackKillSec(alphaPack, nonTackle, tackle, intervalSec, 0.97, true)) /
+      2;
+    sumFight += nSec * (1 - pAlpha) + aSec * pAlpha;
+    sumBoss +=
+      (runPackKillSec([avgWildHp * 6.5], nonTackle, tackle, intervalSec, 1.0, false) +
+        runPackKillSec([avgWildHp * 6.5], nonTackle, tackle, intervalSec, 0.97, false)) /
+      2;
+  }
+  return {
+    fightSecPerPack: sumFight / BASELINE_REF_ROSTER.length,
+    bossSec: sumBoss / BASELINE_REF_ROSTER.length,
+  };
+}
+
+// Precompute static hunt stats ONCE per hunt (~55ms total across all 239 hunts!)
 const HUNT_SIM_CACHE = new Map<string, CachedHuntStats>();
 
 /**
@@ -260,8 +384,9 @@ function getCachedHuntStats(hunt: HuntData): CachedHuntStats {
   const cached = HUNT_SIM_CACHE.get(cacheKey);
   if (cached) return cached;
 
+  // Exact V0.57 wild level range: 85% to 100% of max wild level
   const maxLv = Math.max(1, hunt.calcLv + hunt.nvOffset);
-  const minLv = Math.max(1, maxLv - 5);
+  const minLv = Math.max(1, Math.round(maxLv * 0.85));
   const avgLv = (minLv + maxLv) / 2;
   const packAvg = (hunt.juntos[0] + hunt.juntos[1]) / 2;
 
@@ -301,24 +426,39 @@ function getCachedHuntStats(hunt: HuntData): CachedHuntStats {
     }
   }
 
-  const baselineDps = simReferenceRosterDps(spawnSpecies, packAvg, hunt.calcLv);
-  const baselineDps15 = simReferenceRosterDps(spawnSpecies, packAvg, hunt.calcLv + 15);
+  const avgWildHp = Math.max(40, hp);
 
-  // Derive each hunt's true walk + respawn/map floor directly from PokéHunt's Xo [+0 lv, +15 lv] benchmarks!
-  let walkSecBase = 0.85;
-  let combatFloorSec = 0.4;
-  let combatScalableSec = 2.0;
-  if (hunt.bench && hunt.bench.kills[0] > 0) {
-    const [k0, , k2] = hunt.bench.kills;
-    const t0 = 3600 / k0;
-    const t2 = k2 > k0 ? 3600 / k2 : t0 * 0.72;
-    walkSecBase = Math.max(0.7, Math.min(1.3, t0 * 0.19));
-    const r15 = Math.max(1.22, (baselineDps15 / baselineDps) * 1.28);
-    const impliedFloor = t0 - (t0 - t2) / (1 - 1 / r15);
-    const totalFloor = Math.max(walkSecBase, Math.min(t0 * 0.55, impliedFloor));
-    combatFloorSec = Math.max(0, totalFloor - walkSecBase);
-    combatScalableSec = Math.max(0.7, t0 - walkSecBase - combatFloorSec);
+  // Per-map physical fast-step walking time between packs:
+  // 1. Measured directly in-game (V0.57 36 real sessions), OR
+  // 2. Back-solved cleanly from official V0.57 server `vt` benchmark at +6 lv & +15 lv!
+  const measuredInGame = hunt.id in MEASURED_V057_WALK_SEC;
+  let baseWalkSecPerPack = measuredInGame ? MEASURED_V057_WALK_SEC[hunt.id] : 8.2;
+  if (!measuredInGame && hunt.bench && hunt.bench.kills[1] > 0 && hunt.bench.kills[2] > 0) {
+    const ref1 = simReferenceFightAndBoss(
+      spawnSpecies,
+      avgWildHp,
+      packAvg,
+      hunt.calcLv,
+      Math.min(100, hunt.calcLv + 6)
+    );
+    const ref2 = simReferenceFightAndBoss(
+      spawnSpecies,
+      avgWildHp,
+      packAvg,
+      hunt.calcLv,
+      Math.min(100, hunt.calcLv + 15)
+    );
+    const w1 = (3600 / hunt.bench.kills[1]) * packAvg - ref1.fightSecPerPack - (ref1.bossSec * packAvg) / 300;
+    const w2 = (3600 / hunt.bench.kills[2]) * packAvg - ref2.fightSecPerPack - (ref2.bossSec * packAvg) / 300;
+    const impliedSlowWalk = Math.max(4.8, 0.35 * w1 + 0.65 * w2);
+    // Server benchmark uses slow step (~1.15x average) -> convert to fast-step baseWalkSecPerPack
+    baseWalkSecPerPack = Math.max(4.8, Math.min(20.0, impliedSlowWalk / 1.15));
   }
+
+  // Open routes & Safari have wider sightlines so packs take 63–73s to respawn vs ~60s indoors
+  const isOpenOutdoor = /route|safari|beach|meadow|forest|path|island/i.test(hunt.nameEn || hunt.name);
+  const respawnSec = isOpenOutdoor ? 66 : 60;
+  const packsPerLap = 8;
 
   // Precompute all attack types with >= 1.65x weighted effectiveness (true majority weakness!)
   const weakTypes = Object.keys(DB.typeChart)
@@ -336,14 +476,14 @@ function getCachedHuntStats(hunt: HuntData): CachedHuntStats {
   const entry: CachedHuntStats = {
     wildLevelRange: [minLv, maxLv],
     avgWildLv: avgLv,
-    avgWildHp: Math.max(40, hp),
+    avgWildHp,
     avgWildAtk: Math.max(4, atk),
     xpPerKillBase,
     packAvg,
-    baselineDps,
-    walkSecBase,
-    combatFloorSec,
-    combatScalableSec,
+    baseWalkSecPerPack,
+    packsPerLap,
+    respawnSec,
+    measuredInGame,
     spawnSpecies,
     spawnIds: hunt.spawns.map((s) => s.sp),
     weakTypes,
@@ -374,6 +514,15 @@ export function simulateTeamOnHunt(
       risk: "alto",
       riskScore: 100,
       respawnCapped: false,
+      walkStepActive: false,
+      walkSecBetweenPacks: 8,
+      lapTimeSec: 60,
+      respawnSec: 60,
+      fightSecPerPack: 4,
+      bossSecPerPack: 0,
+      walkStepMult: 1.21,
+      xpPerKillEff: 0,
+      packAvg: 3,
       effectiveDps: 0,
       moveRecommendations: [],
     };
@@ -386,86 +535,112 @@ export function simulateTeamOnHunt(
 
   const wild = getCachedHuntStats(liveHunt);
   const packAvg = wild.packAvg;
-  const combatScale = calcCombatLevelScale(liveHunt.calcLv, effLeadLv);
-  // Exact PokéHunt level-gap damage rule (`1 / Math.max(1, D1)`): ONLY penalizes underleveled mons; zero phantom overlevel buff!
-  const levelOffenseMult = combatScale <= 1 ? 1.0 : 1 / combatScale;
+  const packCount = Math.max(1, Math.round(packAvg));
 
-  // Exact Crit expectation (no double-counting! Ro() already normalized highCrit so using highCrit 25% vs base 12.5% is exact!)
+  // Exact V0.57 level advantage/disadvantage (`1 / np(huntCalcLv, effLeadLv)`):
+  // +7%/lv up to +10 levels above wild; ~-9%/lv below for first 5 levels, steep drop from level 6+!
+  const combatScale = calcCombatLevelScale(liveHunt.calcLv, effLeadLv);
+  const levelOffenseMult = 1 / combatScale;
+
+  // Exact Crit expectation (crit doubles the whole hit; Ro() already normalized highCrit)
   const extraCrit = synergy.totalCritBonus + tree.crit;
   const critExpectation = (isHighCrit: boolean) => {
     const c = Math.min(0.95, (isHighCrit ? DB.constants.highCrit : DB.constants.baseCrit) + extraCrit);
     return 1 + c * (DB.constants.critMult - 1);
   };
 
-  // Wild Pokémon in PokéHunt (`mg()`) have ZERO defense mitigation!
-  // `efeito` only boosts secondary status proc chance (minor impact on fast kills vs direct dmg/crit)
-  const effectDmgFactor = 1 + synergy.totalEffectBonus * 0.06;
+  const effectDmgFactor = 1 + synergy.totalEffectBonus * 0.05;
   const globalDmgMult =
     (1 + synergy.totalDamageBonus + tree.dano) * effectDmgFactor * levelOffenseMult;
 
   const moves = getPokemonMoves(lead);
-  // Exact PokéHunt rule (verified in chunk-2J7QOYK4.js): `veloz` ONLY increases trainer walking speed, NEVER attack speed!
-  const intervalMs = Math.max(850, calcAttackIntervalMs(lead));
+  // Exact V0.57 player Pokémon attack interval (`2300 - spe * 5`, clamped [1200, 2400] ms)
+  const intervalMs = Math.max(1200, calcAttackIntervalMs(lead));
+  const intervalSec = intervalMs / 1000;
 
   const evaluatedMoves = moves.map((move) => {
     const typeBonus = synergy.typeMoveBonuses[move.type] ?? 0;
     const accMult = move.acc === 0 || move.acc >= 100 ? 1 : Math.max(0.5, move.acc / 100);
     const critMult = critExpectation(move.highCrit);
     let weightedRawDmg = 0;
-    let weightedEffDmg = 0;
     let weightedEff = 0;
-    for (const { sp, weight, wildHp } of wild.spawnSpecies) {
-      const rawHit = calcMoveDamage(lead, move, sp.types, typeBonus, trainerLv) * globalDmgMult * critMult;
+    for (const { sp, weight } of wild.spawnSpecies) {
+      const rawHit =
+        calcMoveDamage(lead, move, sp.types, typeBonus, trainerLv) * globalDmgMult * critMult;
       const eff = pokehuntTypeMult(move.type, sp.types);
       weightedRawDmg += rawHit * accMult * weight;
-      weightedEffDmg += applyOverkill(rawHit, wildHp) * accMult * weight;
       weightedEff += eff * weight;
     }
     const perTargetDmg = weightedRawDmg;
     const avgTargetsHit =
       move.targets === 1
         ? 1
-        : Math.min(move.targets, Math.max(1, packAvg * (move.targets === 8 ? 0.68 : 0.82)));
-    const totalCastDmg = weightedEffDmg * avgTargetsHit;
-    const cdMs = Math.max(intervalMs, move.cdSec * 1000);
+        : Math.min(move.targets, Math.max(1, packAvg * (move.targets === 8 ? 0.72 : 0.85)));
+    const totalCastDmg = perTargetDmg * avgTargetsHit;
+    const cdSec = move.id === "tackle" ? 0 : Math.max(intervalSec, move.cdSec);
     return {
       move,
       perTargetDmg,
       avgTargetsHit,
       totalCastDmg,
-      cdMs,
+      cdSec,
       weightedEff,
       isStab: leadSp.types.includes(move.type),
     };
   });
 
-  const nonTackle = evaluatedMoves
+  const nonTackleEval = evaluatedMoves
     .filter((m) => m.move.id !== "tackle")
     .sort((a, b) => b.totalCastDmg - a.totalCastDmg);
-  const tackle = evaluatedMoves.find((m) => m.move.id === "tackle");
-  const ordered = tackle ? [...nonTackle, tackle] : nonTackle;
+  const tackleEval = evaluatedMoves.find((m) => m.move.id === "tackle");
+  const ordered = tackleEval ? [...nonTackleEval, tackleEval] : nonTackleEval;
 
-  // 60-second combat rotation simulation
-  const simMs = 60_000;
-  const readyAt = new Array(ordered.length).fill(0);
-  let totalDamage60s = 0;
-  for (let t = 0; t < simMs; t += intervalMs) {
-    let picked = -1;
-    for (let i = 0; i < ordered.length; i++) {
-      if (readyAt[i] <= t) {
-        picked = i;
-        break;
+  // Hit-by-hit pack simulation: average of 1.00x and 0.97x damage (prevents knife-edge 1-shot illusions!)
+  const nonTackleSpecs: MoveSimSpec[] = nonTackleEval.map((m) => ({
+    id: m.move.id,
+    perTarget: m.perTargetDmg,
+    targets: m.move.targets,
+    cdSec: m.cdSec,
+    isTackle: false,
+  }));
+  const tackleSpec: MoveSimSpec | undefined = tackleEval
+    ? {
+        id: tackleEval.move.id,
+        perTarget: tackleEval.perTargetDmg,
+        targets: 1,
+        cdSec: 0,
+        isTackle: true,
       }
-    }
-    if (picked >= 0) {
-      totalDamage60s += ordered[picked].totalCastDmg;
-      readyAt[picked] = t + ordered[picked].cdMs;
-    }
-  }
+    : undefined;
 
-  const effectiveDps = Math.max(1, totalDamage60s / 60);
+  const normalPackHps = new Array(packCount).fill(wild.avgWildHp);
+  const normalPackSec =
+    (runPackKillSec(normalPackHps, nonTackleSpecs, tackleSpec, intervalSec, 1.0, true) +
+      runPackKillSec(normalPackHps, nonTackleSpecs, tackleSpec, intervalSec, 0.97, true)) /
+    2;
 
-  // Incoming damage & Survivability (now includes active `cura` passive & `fantasma` wall-pierce!)
+  // 1 in 22 wilds is Alpha (2.5x HP, 2x XP)
+  const alphaPackHps = [
+    wild.avgWildHp * 2.5,
+    ...new Array(Math.max(0, packCount - 1)).fill(wild.avgWildHp),
+  ];
+  const alphaPackSec =
+    (runPackKillSec(alphaPackHps, nonTackleSpecs, tackleSpec, intervalSec, 1.0, true) +
+      runPackKillSec(alphaPackHps, nonTackleSpecs, tackleSpec, intervalSec, 0.97, true)) /
+    2;
+  const pAlphaInPack = Math.min(1, packCount / 22);
+  const fightSecPerPack = normalPackSec * (1 - pAlphaInPack) + alphaPackSec * pAlphaInPack;
+
+  // 1 Hunt Boss every 300 kills (~6.5x HP, 4x XP, pauses lap until defeated!)
+  const bossSec =
+    (runPackKillSec([wild.avgWildHp * 6.5], nonTackleSpecs, tackleSpec, intervalSec, 1.0, false) +
+      runPackKillSec([wild.avgWildHp * 6.5], nonTackleSpecs, tackleSpec, intervalSec, 0.97, false)) /
+    2;
+  const bossSecPerPack = (bossSec * packAvg) / 300;
+
+  const effectiveDps = Math.max(1, (wild.avgWildHp * packAvg) / Math.max(0.5, fightSecPerPack));
+
+  // Incoming damage & Survivability
   let avgIncomingTypeMult = 0;
   for (const { sp, weight } of wild.spawnSpecies) {
     const worstEnemyType = Math.max(...sp.types.map((t) => pokehuntTypeMult(t, leadSp.types)));
@@ -476,7 +651,13 @@ export function simulateTeamOnHunt(
   const duroMult = Math.max(0.5, 1 - synergy.totalDefenseBonus);
   const dodgeMult = Math.max(0.75, 1 - synergy.totalDodgeBonus);
   const incomingDps =
-    (wild.avgWildAtk * Math.min(packAvg, 5) * avgIncomingTypeMult * combatScale * (1 - leadMit) * duroMult * dodgeMult) /
+    (wild.avgWildAtk *
+      Math.min(packAvg, 5) *
+      avgIncomingTypeMult *
+      combatScale *
+      (1 - leadMit) *
+      duroMult *
+      dodgeMult) /
     2.1;
 
   const ownCura = synergy.leadPassive?.k === "cura" ? synergy.leadPassive.v / 100 : 0;
@@ -487,34 +668,32 @@ export function simulateTeamOnHunt(
   const netDrainDps = Math.max(0, incomingDps - sustainDps);
   const survivalSec = netDrainDps > 0.1 ? leadHp / netDrainDps : 9999;
 
-  // Anchor kill speed to PokéHunt's official Xo server benchmark
-  // Exact PokéHunt `veloz` passive: "your trainer walks {n}% faster" -> applies 100% to walkSecPerKill!
-  const ghostWalkBoost = synergy.leadPassive?.k === "fantasma" ? 0.08 : 0; // Gengar hits through walls -> less pathing!
-  const walkSpeedBonus = synergy.totalSpeedBonus + ghostWalkBoost;
-  let walkSecPerKill: number;
-  let fightSecPerKill: number;
-  let respawnCapped = false;
+  // Step-function trainer walk speed + physical per-map walk time (user calibration > measured > vt)
+  const cal = player.source === "live" ? getHuntCalibration(liveHunt.id) : null;
+  const baseFastWalkSec = cal?.learnedWalkSecPerPack ?? wild.baseWalkSecPerPack;
+  const hasGhostLead = synergy.leadPassive?.k === "fantasma";
+  const walkStep = calcWalkStepMult(synergy.totalSpeedBonus, hasGhostLead);
+  const walkSecBetweenPacks = baseFastWalkSec * walkStep.mult;
 
-  if (liveHunt.bench && liveHunt.bench.kills[0] > 0) {
-    // Smooth, unclamped dpsRatio + hunt-specific walk & respawn floor from Xo [+0, +15]!
-    const dpsRatio = Math.max(0.28, effectiveDps / wild.baselineDps);
-    walkSecPerKill = wild.walkSecBase / (1 + walkSpeedBonus);
-    const scalableSec = wild.combatScalableSec / dpsRatio;
-    fightSecPerKill = wild.combatFloorSec + scalableSec;
-    respawnCapped = scalableSec <= (walkSecPerKill + wild.combatFloorSec) * 0.35;
-  } else {
-    const packTotalHp = wild.avgWildHp * packAvg;
-    const fightSecPerPack = Math.max(intervalMs / 1000, packTotalHp / effectiveDps);
-    fightSecPerKill = fightSecPerPack / packAvg;
-    const walkSecPerPack = (6.8 / (1 + walkSpeedBonus)) * (0.85 + 0.03 * Math.min(10, packAvg));
-    walkSecPerKill = walkSecPerPack / packAvg;
-    respawnCapped = fightSecPerKill <= walkSecPerKill * 0.35;
+  // Exact 60s Loop Respawn Cap ("O mapa é uma volta, e o selvagem demora 60 s"):
+  // Finishing an 8-pack lap faster than respawnSec hits empty spawns and wastes walking time!
+  const lapTimeSec = wild.packsPerLap * (fightSecPerPack + walkSecBetweenPacks);
+  let respawnCapped = false;
+  let packCycleSec = fightSecPerPack + walkSecBetweenPacks + bossSecPerPack;
+  if (lapTimeSec < wild.respawnSec) {
+    respawnCapped = true;
+    const minCycleAtCap = wild.respawnSec / wild.packsPerLap + bossSecPerPack;
+    // Small overshoot penalty when significantly faster than respawn (empty-spawn lap trap)
+    const overshootRatio = Math.max(0, (wild.respawnSec - lapTimeSec) / wild.respawnSec);
+    packCycleSec = Math.max(packCycleSec, minCycleAtCap * (1 + overshootRatio * 0.18));
   }
 
+  const fightSecPerKill = (fightSecPerPack + bossSecPerPack) / packAvg;
+  const walkSecPerKill = (packCycleSec - fightSecPerPack - bossSecPerPack) / packAvg;
+
   // Smooth Risk Model (respects survivalSec, pack size, effective level delta, and Xo danger!)
-  const lvDiff = liveHunt.calcLv - effLeadLv; // positive when underleveled
-  const overLv = effLeadLv - liveHunt.calcLv; // positive when overleveled (matches PokéHunt $o)
-  const fightSecPerPack = fightSecPerKill * packAvg;
+  const lvDiff = liveHunt.calcLv - effLeadLv;
+  const overLv = effLeadLv - liveHunt.calcLv;
   const xoDanger = liveHunt.bench
     ? overLv >= 15
       ? liveHunt.bench.risk[2]
@@ -543,24 +722,24 @@ export function simulateTeamOnHunt(
   }
 
   const risk: RiskLevel = riskScore >= 65 ? "alto" : riskScore >= 35 ? "médio" : "baixo";
-
   const downtimeMult = risk === "alto" ? 0.75 : risk === "médio" ? 0.9 : 1.0;
-  const secPerKill = (walkSecPerKill + fightSecPerKill) / downtimeMult;
+  const secPerKill = (packCycleSec / packAvg) / downtimeMult;
   const killsPerHour = 3600 / secPerKill;
 
-  // Optional personal browser-local calibration multiplier learned from real >=3m sessions on this hunt
-  const cal = player.source === "live" ? getHuntCalibration(liveHunt.id) : null;
-  const calFactor = cal?.factor ?? 1;
+  // Fallback ratio multiplier ONLY if legacy calibration has no physical learnedWalkSecPerPack
+  const legacyRatioMult = cal && cal.learnedWalkSecPerPack == null ? cal.factor : 1;
 
-  // Raw XP/h (before trainer bonuses, WITH level-difference scaling)
+  // Pure Raw XP/h (local wilds + alphas + bosses + glowing spots, BEFORE bonuses & BEFORE level-delta mult!)
+  const xpPerKillWithGlow = wild.xpPerKillBase * GLOWING_SPOTS_XP_MULT * legacyRatioMult;
+  const rawXpPerHour = killsPerHour * xpPerKillWithGlow;
+
+  // Exact PokéHunt XP bonus stack:
+  // Server bonus = Bestiary + Scroll + Guild + Premium + Level (additive!), multiplied by Tree + Team Passive XP
   const trainerLvXpMult = calcXpLevelMult(liveHunt.calcLv, trainerLv);
   const monLvXpMult = calcXpLevelMult(liveHunt.calcLv, lead.lv);
-  const rawXpPerHour = killsPerHour * wild.xpPerKillBase * trainerLvXpMult * calFactor;
 
-  // Exact PokéHunt XP bonus stack (`kh(n, o)` in chunk-game.js):
-  // Server bonus = Bestiary + Scroll + Guild + Premium + Level (additive!), multiplied by Tree + Team Passive XP
   const premiumPct = player.premiumBonusPercent ?? (player.premium ? 50 : 0);
-  const scrollPct = player.scrollBonusPercent ?? (player.xpScrollActive ? 50 : 0);
+  const scrollPct = player.scrollBonusPercent ?? (player.xpScrollActive ? 100 : 0);
   const guildPct = player.guildBonusPercent ?? 0;
   const levelPct = player.levelBonusPercent ?? 0;
   const bestiaryPct = player.bestiaryBonusPercent ?? 0;
@@ -576,9 +755,9 @@ export function simulateTeamOnHunt(
   const dayTypes = getDayTypes();
   const monDayTypeMult = leadSp.types.some((t) => dayTypes.includes(t)) ? 1.25 : 1.0;
 
-  const trainerXpPerHour = rawXpPerHour * xpBonusMult;
-  const pokemonXpPerHour =
-    killsPerHour * wild.xpPerKillBase * monLvXpMult * xpBonusMult * monDayTypeMult * calFactor;
+  const xpPerKillEff = xpPerKillWithGlow * trainerLvXpMult * xpBonusMult;
+  const trainerXpPerHour = killsPerHour * xpPerKillEff;
+  const pokemonXpPerHour = killsPerHour * xpPerKillWithGlow * monLvXpMult * xpBonusMult * monDayTypeMult;
 
   // Optimal Move Priority & Conditions (gr)
   const bestSingleTargetDmg = Math.max(...ordered.map((m) => m.perTargetDmg), 1);
@@ -604,7 +783,7 @@ export function simulateTeamOnHunt(
       move: m.move,
       avgDamagePerHit: Math.round(m.perTargetDmg),
       avgTargetsHit: Math.round(m.avgTargetsHit * 10) / 10,
-      effectiveDps: Math.round(m.totalCastDmg / (m.cdMs / 1000)),
+      effectiveDps: Math.round(m.totalCastDmg / Math.max(1, m.cdSec)),
       typeMult: Math.round(m.weightedEff * 100) / 100,
       isStab: m.isStab,
       suggestedRule,
@@ -624,6 +803,15 @@ export function simulateTeamOnHunt(
     risk,
     riskScore,
     respawnCapped,
+    walkStepActive: walkStep.fastStep,
+    walkSecBetweenPacks: Math.round(walkSecBetweenPacks * 10) / 10,
+    lapTimeSec: Math.round(lapTimeSec),
+    respawnSec: wild.respawnSec,
+    fightSecPerPack: Math.round(fightSecPerPack * 100) / 100,
+    bossSecPerPack: Math.round(bossSecPerPack * 100) / 100,
+    walkStepMult: Math.round(walkStep.mult * 1000) / 1000,
+    xpPerKillEff,
+    packAvg,
     effectiveDps: Math.round(effectiveDps),
     moveRecommendations,
   };
@@ -934,19 +1122,62 @@ export function optimizeBenchForHunt(
     }
   }
 
-  // Veloz Walk-Speed Seed (crushes overkill / respawn-capped hunts where walking time is the bottleneck!)
-  const velozSeed = pool
+  // Step-Threshold Walk-Speed Hybrid Seeds ("O treinador anda em degraus"):
+  // Crossing >= 3% team walk speed unlocks a massive +21% walking jump!
+  // Seed 1 single `veloz >= 6%` enabler (e.g. Arcanine/Dodrio/Pidgeot/Jolteon/Rapidash/Dugtrio/Fearow/Aerodactyl)
+  // OR 2 Flying / 2 Normal paired with Psychic XP + LeadType/Dano — without wasting extra slots on speed!
+  const fastStepEnabler = pool
     .filter((m) => {
-      const sp = getSpecies(m.sp);
-      return sp.passive?.k === "veloz" || sp.types.includes("normal") || sp.types.includes("flying");
+      const p = getSpecies(m.sp).passive;
+      return p?.k === "veloz" && p.v >= 6;
     })
     .sort((a, b) => {
-      const sa = getSpecies(a.sp).passive?.k === "veloz" ? (getSpecies(a.sp).passive?.v ?? 0) * 2 : 0;
-      const sb = getSpecies(b.sp).passive?.k === "veloz" ? (getSpecies(b.sp).passive?.v ?? 0) * 2 : 0;
-      return sb - sa || benchQualityTieBreaker(b, player.trainerLevel) - benchQualityTieBreaker(a, player.trainerLevel);
-    })
-    .slice(0, 4);
-  if (velozSeed.length >= 2) comboSeeds.push(velozSeed);
+      const spA = getSpecies(a.sp);
+      const spB = getSpecies(b.sp);
+      const matchA = spA.types.some((t) => leadTypes.has(t)) ? 10 : 0;
+      const matchB = spB.types.some((t) => leadTypes.has(t)) ? 10 : 0;
+      return (
+        matchB + (spB.passive?.v ?? 0) - (matchA + (spA.passive?.v ?? 0)) ||
+        benchQualityTieBreaker(b, player.trainerLevel) -
+          benchQualityTieBreaker(a, player.trainerLevel)
+      );
+    })[0];
+
+  if (fastStepEnabler) {
+    comboSeeds.push([fastStepEnabler]);
+    const psyNoEnabler = psychicMatches.filter((m) => m.sp !== fastStepEnabler.sp);
+    if (psyNoEnabler.length >= 2) {
+      comboSeeds.push([fastStepEnabler, ...psyNoEnabler.slice(0, 2)]);
+      if (psyNoEnabler.length >= 4) {
+        comboSeeds.push([fastStepEnabler, ...psyNoEnabler.slice(0, 4)]);
+      }
+    }
+    for (const lType of leadSp.types) {
+      if (lType === "psychic") continue;
+      const partner = pool.find(
+        (m) => m.sp !== fastStepEnabler.sp && getSpecies(m.sp).types.includes(lType)
+      );
+      if (partner && psyNoEnabler.length >= 2) {
+        const psy2 = psyNoEnabler.filter((m) => m.sp !== partner.sp).slice(0, 2);
+        if (psy2.length === 2) comboSeeds.push([fastStepEnabler, partner, ...psy2]);
+      }
+    }
+  }
+
+  // Also seed 2 Flying or 2 Normal (each gives +4% team walk speed -> fast step!) + 2 Psychic XP
+  for (const walkType of ["flying", "normal"] as const) {
+    const needW = Math.max(0, 2 - (leadTypes.has(walkType) ? 1 : 0));
+    const wMatches = pool.filter((m) => getSpecies(m.sp).types.includes(walkType));
+    if (needW > 0 && wMatches.length >= needW) {
+      const wPick = wMatches.slice(0, needW);
+      comboSeeds.push(wPick);
+      const wSet = new Set(wPick.map((m) => m.sp));
+      const psy2 = psychicMatches.filter((m) => !wSet.has(m.sp)).slice(0, 2);
+      if (psy2.length === 2 && wPick.length + 2 <= 5) {
+        comboSeeds.push([...wPick, ...psy2]);
+      }
+    }
+  }
 
   // Seed 2: Starter Trio (+10%)
   const needTrio = ["fire", "water", "grass"].filter((t) => !(isLeadGen1 && leadTypes.has(t)));
@@ -1342,6 +1573,11 @@ export function buildHuntAnalysis(
     lockedByBadge,
     calibratedMinutes: cal?.minutes,
     calibratedRatio: cal?.rawRatio,
+    calibratedSource: cal?.source,
+    walkStepActive: simFull.walkStepActive,
+    walkSecBetweenPacks: simFull.walkSecBetweenPacks,
+    lapTimeSec: simFull.lapTimeSec,
+    respawnSec: simFull.respawnSec,
     wildLevelRange: wild.wildLevelRange,
     levelDelta: liveHunt.calcLv - player.trainerLevel,
     synergy: evaluateTeamSynergies(fullParty, 0),
@@ -1400,16 +1636,112 @@ export function analyzeCurrentTeamAndHunt(
   return existingAnalyses.length > 0 ? populateSingleForecast(ha, existingAnalyses, player) : ha;
 }
 
-// Populate "Até quando ficar" forecast for any single HuntAnalysis (used by analyzeAllHunts & analyzeSingleHunt)
+// Project a Pokémon forward to `futureLv`, auto-evolving ONLY along pure level-up evolutions (no stones/tokens assumed!)
+function projectMonToFutureLevel(mon: PokeMon, futureLv: number): PokeMon {
+  const targetLv = Math.min(100, Math.max(mon.lv, futureLv));
+  let curSp = mon.sp;
+  for (let step = 0; step < 3; step++) {
+    const evos = getLiveEvolutions(curSp);
+    const levelEvo = evos.find(
+      (e) => e.original === "level" && typeof e.level === "number" && targetLv >= e.level
+    );
+    if (!levelEvo) break;
+    curSp = levelEvo.to;
+  }
+  return { ...mon, sp: curSp, lv: targetLv };
+}
+
+/**
+ * Helper for physical map calibration ("As suas sessões ensinam o mapa" & "Acertar com o jogo"):
+ * computes the exact fight/boss/walkStep physics for a specific hunt & team (WITHOUT existing calibration applied!).
+ */
+export function computeHuntSessionPhysics(
+  huntId: string,
+  party: PokeMon[],
+  activeIndex: number,
+  player: PlayerState
+): {
+  projectedXpPerHour: number;
+  packAvg: number;
+  fightSecPerPack: number;
+  bossSecPerPack: number;
+  walkStepMult: number;
+  xpPerKillEff: number;
+} | null {
+  const hunt = DB.hunts.find((h) => h.id === huntId);
+  if (!hunt || party.length === 0) return null;
+  // Simulate with `source: "demo"` so we get the UNCALIBRATED baseline projection + exact fight/boss physics
+  const uncalPlayer: PlayerState = { ...player, source: "demo" };
+  const sim = simulateTeamOnHunt(hunt, party, activeIndex, uncalPlayer);
+  return {
+    projectedXpPerHour: sim.trainerXpPerHour,
+    packAvg: sim.packAvg,
+    fightSecPerPack: sim.fightSecPerPack,
+    bossSecPerPack: sim.bossSecPerPack,
+    walkStepMult: sim.walkStepMult,
+    xpPerKillEff: sim.xpPerKillEff,
+  };
+}
+
+interface FutureForecastMatrix {
+  effTrainerLv: number;
+  horizon: number;
+  topXpByLv: Map<number, number>;
+  huntXpByLv: Map<string, Map<number, number>>;
+}
+
+function buildFutureForecastMatrix(
+  analyses: HuntAnalysis[],
+  player: PlayerState
+): FutureForecastMatrix {
+  const effTrainerLv = Math.min(100, player.trainerLevel);
+  const horizon = Math.min(100, effTrainerLv + 15);
+  const topPool = analyses.slice(0, 14);
+  const tree = calcTrainerTreeBonuses(player.trainerTree);
+  const topXpByLv = new Map<number, number>();
+  const huntXpByLv = new Map<string, Map<number, number>>();
+
+  for (const h of topPool) {
+    const byLv = new Map<number, number>();
+    byLv.set(effTrainerLv, h.trainerXpPerHour);
+    huntXpByLv.set(h.hunt.id, byLv);
+  }
+
+  for (let lv = effTrainerLv; lv <= horizon; lv++) {
+    let topAtLv = -1;
+    for (const h of topPool) {
+      let xpAtLv: number;
+      if (lv === effTrainerLv) {
+        xpAtLv = h.trainerXpPerHour;
+      } else {
+        const projParty = [
+          projectMonToFutureLevel(h.lead, lv),
+          ...h.bench.map((b) => projectMonToFutureLevel(b.mon, lv)),
+        ];
+        const sim = simulateTeamOnHunt(h.hunt, projParty, 0, player, lv, tree);
+        const rPen = sim.risk === "alto" ? 0.35 : sim.risk === "médio" ? 0.68 : 1;
+        xpAtLv = sim.trainerXpPerHour * rPen;
+      }
+      huntXpByLv.get(h.hunt.id)!.set(lv, xpAtLv);
+      if (xpAtLv > topAtLv) topAtLv = xpAtLv;
+    }
+    topXpByLv.set(lv, topAtLv);
+  }
+
+  return { effTrainerLv, horizon, topXpByLv, huntXpByLv };
+}
+
+// Populate "Até quando ficar" forecast: re-evaluates next 15 levels with projected level-only evolutions,
+// assumes Gym Badges earned at `recLv`, and stays on the current hunt while no other hunt beats it by > 5%!
 export function populateSingleForecast(
   item: HuntAnalysis,
   analyses: HuntAnalysis[],
-  player: PlayerState
+  player: PlayerState,
+  precomputedMatrix?: FutureForecastMatrix
 ): HuntAnalysis {
   const bestNow = analyses[0] ?? item;
-  const effTrainerLv = Math.min(100, player.trainerLevel);
-  const horizon = Math.min(100, effTrainerLv + 15);
-  const topPool = analyses.slice(0, 12);
+  const matrix = precomputedMatrix ?? buildFutureForecastMatrix(analyses, player);
+  const { effTrainerLv, horizon, topXpByLv, huntXpByLv } = matrix;
   const dropStart = item.hunt.calcLv + 11;
   const zeroLv = item.hunt.calcLv + 20;
   const isBest = item.hunt.id === bestNow.hunt.id;
@@ -1418,23 +1750,26 @@ export function populateSingleForecast(
       ? Math.round(((bestNow.trainerXpPerHour - item.trainerXpPerHour) / item.trainerXpPerHour) * 100)
       : 0;
 
-  const comparePool = topPool.some((x) => x.hunt.id === item.hunt.id) ? topPool : [...topPool, item];
+  const preItemMap = huntXpByLv.get(item.hunt.id);
+  const multNow = calcXpLevelMult(item.hunt.calcLv, player.trainerLevel);
   let bestFrom: number | null = null;
   let bestUntil: number | null = null;
 
   for (let lv = effTrainerLv; lv <= horizon; lv++) {
-    let topXpAtLv = -1;
-    let topIdAtLv = "";
-    for (const h of comparePool) {
-      const multNow = calcXpLevelMult(h.hunt.calcLv, player.trainerLevel);
-      const multFuture = calcXpLevelMult(h.hunt.calcLv, lv);
-      const xpAtLv = multNow > 0 ? (h.trainerXpPerHour / multNow) * multFuture : 0;
-      if (xpAtLv > topXpAtLv) {
-        topXpAtLv = xpAtLv;
-        topIdAtLv = h.hunt.id;
-      }
+    const topXpAtLv = topXpByLv.get(lv) ?? 0;
+    let itemXpAtLv: number;
+    if (preItemMap && preItemMap.has(lv)) {
+      itemXpAtLv = preItemMap.get(lv)!;
+    } else if (lv === effTrainerLv) {
+      itemXpAtLv = item.trainerXpPerHour;
+    } else {
+      // Fast scaling fallback for lower-ranked hunts outside top-14 matrix (keeps 239-hunt build instant!)
+      const multFuture = calcXpLevelMult(item.hunt.calcLv, lv);
+      itemXpAtLv = multNow > 0 ? (item.trainerXpPerHour / multNow) * multFuture : 0;
     }
-    if (topIdAtLv === item.hunt.id) {
+    const maxAtLv = Math.max(topXpAtLv, itemXpAtLv);
+    // 5% margin rule: worth staying while no other hunt yields > 5% above!
+    if (maxAtLv > 0 && itemXpAtLv >= maxAtLv / 1.05) {
       if (bestFrom === null) bestFrom = lv;
       bestUntil = lv;
     }
@@ -1446,14 +1781,14 @@ export function populateSingleForecast(
   if (isBest) {
     summaryHeadline =
       bestUntil && bestUntil >= horizon
-        ? `Melhor caçada agora e segue no topo até pelo menos o nível ${horizon}.`
-        : `Melhor caçada agora — compensa ficar até o nível ${bestUntil ?? player.trainerLevel}.`;
+        ? `Melhor caçada agora e vale ficar até pelo menos o nível ${horizon} (margem de 5%).`
+        : `Melhor caçada agora — vale ficar até o nível ${bestUntil ?? player.trainerLevel} (nenhuma passa >5%).`;
     summaryDetail = `Pelo nível dela (${item.hunt.calcLv}), a XP cai a partir do ${dropStart} e acaba no ${zeroLv}.`;
   } else if (bestFrom === null) {
     summaryHeadline = `Não compensa em nenhum nível até o ${horizon}.`;
     summaryDetail = `Hoje ${bestNow.hunt.name}, com ${bestNow.leadSpecies.name} em campo, rende ${Math.max(1, pctBehind)}% a mais. Pelo nível dela, a XP cai a partir do ${dropStart} e acaba no ${zeroLv}.`;
   } else {
-    summaryHeadline = `Passa a compensar a partir do nível ${bestFrom}${bestUntil && bestUntil > bestFrom ? ` até o ${bestUntil}` : ""}.`;
+    summaryHeadline = `Passa a valer a pena a partir do nível ${bestFrom}${bestUntil && bestUntil > bestFrom ? ` até o ${bestUntil}` : ""}.`;
     summaryDetail = `Hoje ${bestNow.hunt.name}, com ${bestNow.leadSpecies.name} em campo, rende ${Math.max(1, pctBehind)}% a mais. Pelo nível dela, a XP cai a partir do ${dropStart} e acaba no ${zeroLv}.`;
   }
 
@@ -1709,10 +2044,11 @@ export function analyzeAllHunts(
     return score(b) - score(a);
   });
 
-  // Populate accurate "Até quando ficar" forecast (tracking BOTH bestFromLevel and bestUntilLevel!)
+  // Populate accurate "Até quando ficar" forecast (precomputes 15-level matrix ONCE for blazing speed!)
   if (analyses.length > 0) {
+    const matrix = buildFutureForecastMatrix(analyses, player);
     for (const item of analyses) {
-      populateSingleForecast(item, analyses, player);
+      populateSingleForecast(item, analyses, player, matrix);
     }
   }
 

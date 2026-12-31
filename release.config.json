@@ -3,10 +3,9 @@
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
   "minBridgeVersion": "3.5.0",
   "changelog": [
-    "Motor de Comps Turbo XP: padrão agora usa 'Banco: Máx XP (Sinergia)' (no banco o Pokémon nunca apanha e dá 100% da passiva/sinergia em qualquer nível!), sementes híbridas (Psíquico XP + Tipo do Titular + Veloz), detecção de 'sobra dano' (cap de respawn), spawns ao vivo do servidor (S2C hunt-catalog + raros ★), trava exata de insígnias e autocalibração 100% local no navegador a partir das suas sessões reais!",
-    "Comparação 'Ver o meu de agora' + horário exato do próximo nível (ex: 6 h 23 · às 23:35 · faltam 929,9 mil XP), fila visual dos 6 Pokémon do seu time ao vivo e busca inteligente de caçadas por rota, Pokémon ou tipo em português (ex: psiquico, neve, agua, terrestre)",
-    "Capturas ao Vivo + Raridade de IV: lê passivamente cada arremesso, mostra raridade exata ('1 em N nasce assim' / 'top X%'), Nota 0–10 e aviso instantâneo ('🏆 Novo melhor', '🔀 Útil p/ Fusão' ou 'Já tem igual ou melhor')",
-    "Mercado Multipágina + Ordenação & Comparação: junta automaticamente todas as páginas que você abrir, ordena por Nota / Menor Preço / Custo-Benefício / Pechincha e compara cada anúncio contra o seu melhor Pokémon",
-    "Tipo do Dia Exato (1 ou 2 tipos nos dias de tipo raro, +25% XP Pokémon) + Detalhes Táticos em Ginásios e Desafiantes ('o que cada um dele faz': golpes, passivas e fraquezas 2×/4×) — tudo 100% grátis e 100% somente leitura (zero ws.send)!"
+    "Sincronizado 100% com a atualização oficial PokéHunt V0.57 (29/12/2026): 233/239 caçadas atualizadas, 60 espécies rebalanceadas (Blastoise SpA 180, Charizard 146/155, Venusaur 151, Raichu 150, Alakazam 158...), 5 passivas atualizadas (incl. Ouro no Meowth/Persian e Dreno no Parasect), nova velocidade de ataque (2,3 s − 5 ms × Vel) e fusão até +10 em todos os Tiers!",
+    "Novo Motor Físico Golpe-a-Golpe V0.57 (conferido em 36 sessões reais com erro médio ponderado de 3,89%): dano com vantagem de nível (+7%/nv até +10 lv), estabilidade 100%/97% contra ilusão de 1-shot, 1º AoE espalhado, Alfas (1/22), Chefes (1/300), volta de 60 s e o DEGRAU DE VELOCIDADE (+21% caminhada se < 3% velocidade — otimizador agora destrava o passo rápido automaticamente com 1 Arcanine/Dodrio/Pidgeot/Dugtrio ou 2 Voador/Normal!)",
+    "Calibração Física por Mapa + botão 'Acertar com o jogo': uma sessão de ~10 min ensina o caminho exato do mapa e passa a valer para QUALQUER outro time testado ali (erro cai de ~19% pra ~6%!), tudo 100% local no navegador",
+    "Previsão 'Até quando ficar' re-simulada 15 níveis à frente (evoluindo só por nível + margem de 5%), ETA com ritmo real dos últimos 15 min, XP raw puro e novas abas 'Espécies (V0.57)' e 'Cálculo' (De onde saem os números) — 100% grátis e 100% somente leitura!"
   ]
 }

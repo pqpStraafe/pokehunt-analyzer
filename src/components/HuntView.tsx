@@ -14,6 +14,7 @@ import {
   Repeat,
   Search,
   ShieldCheck,
+  SlidersHorizontal,
   Sparkles,
   Swords,
   Unlock,
@@ -22,6 +23,10 @@ import {
 } from "lucide-react";
 import { BALL_META, evaluateBalls, formatBallRuleSummary } from "../engine/ballAdvisor";
 import { summarizeSessionCaptures } from "../engine/captureAdvisor";
+import {
+  recordManualMapCalibration,
+  removeMapCalibration,
+} from "../engine/liveCalibration";
 import type { CaptureEventRecord } from "../engine/liveMetaTypes";
 import {
   HUNT_MAP,
@@ -35,6 +40,10 @@ import {
   xpProgressOf,
 } from "../engine/pokehuntMath";
 import { POTION_META, evaluatePotions } from "../engine/progression";
+import {
+  computeHuntSessionPhysics,
+  isHuntMeasuredInGame,
+} from "../engine/simulator";
 import type {
   BenchPolicy,
   HuntAnalysis,
@@ -65,8 +74,10 @@ interface Props {
   recentLevelUps?: Record<number, LiveLevelUpInfo>;
   docked?: boolean;
   sessionHistory?: { at: number; xph: number }[];
+  rolling15mXpPerHour?: number | null;
   pinnedLeadUid?: number | null;
   onPinLead?: (uid: number | null) => void;
+  onCalibrationChanged?: (msg?: string) => void;
   onSelectHunt: (huntId: string) => void;
   goal: OptimizeGoal;
   onGoalChange: (goal: OptimizeGoal) => void;
@@ -166,8 +177,10 @@ export const HuntView: React.FC<Props> = ({
   recentLevelUps = {},
   docked = false,
   sessionHistory = [],
+  rolling15mXpPerHour = null,
   pinnedLeadUid = null,
   onPinLead,
+  onCalibrationChanged,
   onSelectHunt,
   goal,
   onGoalChange,
@@ -181,6 +194,11 @@ export const HuntView: React.FC<Props> = ({
   const [viewingCurrentSetup, setViewingCurrentSetup] = useState(false);
   const [capturesOpen, setCapturesOpen] = useState(false);
   const [captureFilter, setCaptureFilter] = useState<"all" | "highlights" | "caught" | "missed">("all");
+  const [calibrateOpen, setCalibrateOpen] = useState(false);
+  const [calMinutes, setCalMinutes] = useState("10");
+  const [calKills, setCalKills] = useState("");
+  const [calXpH, setCalXpH] = useState("");
+  const [calError, setCalError] = useState<string | null>(null);
   const [search, setSearch] = useState("");
   const [moodFilter, setMoodFilter] = useState("all");
   const [listLimit, setListLimit] = useState(80);
@@ -619,12 +637,73 @@ export const HuntView: React.FC<Props> = ({
   const trainerEtaMins = (() => {
     if (trainerXpRemaining === null) return null;
     const rate =
-      sess && sess.isTrainerXp !== false && sess.trainerXpPerHour > 0
-        ? sess.trainerXpPerHour
-        : activeAnalysis.trainerXpPerHour;
+      rolling15mXpPerHour && rolling15mXpPerHour > 0
+        ? rolling15mXpPerHour
+        : sess && sess.isTrainerXp !== false && sess.trainerXpPerHour > 0
+          ? sess.trainerXpPerHour
+          : activeAnalysis.trainerXpPerHour;
     if (rate <= 0) return null;
     return (trainerXpRemaining / rate) * 60;
   })();
+
+  const openCalibrateModal = () => {
+    setCalError(null);
+    if (sess && player.currentHuntId === hunt.id && sess.elapsedMs >= 60_000) {
+      setCalMinutes(String(Math.max(1, Math.round(sess.elapsedMs / 60_000))));
+      setCalKills(sess.kills > 0 ? String(sess.kills) : "");
+      setCalXpH(sess.trainerXpPerHour > 0 ? String(Math.round(sess.trainerXpPerHour)) : "");
+    } else {
+      setCalMinutes("10");
+      setCalKills("");
+      setCalXpH("");
+    }
+    setCalibrateOpen(true);
+  };
+
+  const handleSaveManualCalibration = () => {
+    const mins = Number(calMinutes.replace(",", "."));
+    const kills = Number(calKills.replace(/[^0-9]/g, "")) || 0;
+    const rawXpStr = calXpH.trim().toLowerCase().replace(/\s+/g, "");
+    let xph = Number(rawXpStr.replace(/\./g, "").replace(",", "."));
+    if (rawXpStr.includes("k") || rawXpStr.includes("mil")) {
+      const n = Number(rawXpStr.replace(/[^0-9.,]/g, "").replace(",", "."));
+      xph = Number.isFinite(n) ? n * 1000 : 0;
+    }
+    const partyForCal =
+      player.currentHuntId === hunt.id && player.party.length > 0
+        ? player.party
+        : [activeAnalysis.lead, ...activeAnalysis.bench.map((b) => b.mon)];
+    const activeIdx =
+      player.currentHuntId === hunt.id && player.party.length > 0
+        ? Math.max(0, player.party.findIndex((m) => m.uid === player.activeUid))
+        : 0;
+    const phys = computeHuntSessionPhysics(hunt.id, partyForCal, activeIdx, player);
+    if (!phys) {
+      setCalError("Não foi possível simular esta caçada.");
+      return;
+    }
+    const res = recordManualMapCalibration({
+      huntId: hunt.id,
+      leadSp: partyForCal[activeIdx]?.sp ?? activeAnalysis.lead.sp,
+      elapsedMinutes: mins,
+      kills,
+      realXpPerHour: xph,
+      projectedXpPerHour: phys.projectedXpPerHour,
+      packAvg: phys.packAvg,
+      fightSecPerPack: phys.fightSecPerPack,
+      bossSecPerPack: phys.bossSecPerPack,
+      walkStepMult: phys.walkStepMult,
+      xpPerKillEff: phys.xpPerKillEff,
+    });
+    if (!res.ok) {
+      setCalError(res.error ?? "Valores inválidos.");
+      return;
+    }
+    setCalibrateOpen(false);
+    onCalibrationChanged?.(
+      `Mapa "${hunt.name}" calibrado (${res.learnedWalkSec ? `${res.learnedWalkSec.toFixed(1)}s entre bandos` : "ajustado"}) — vale agora pra qualquer time!`
+    );
+  };
 
   const trainerEtaClock = trainerEtaMins !== null ? formatEtaClock(trainerEtaMins) : null;
   const activePartyLeadMon =
@@ -866,6 +945,14 @@ export const HuntView: React.FC<Props> = ({
                 <Clock className="h-3.5 w-3.5" />
                 Pro nível {player.trainerLevel + 1}: {formatEtaDuration(trainerEtaMins)}
                 {trainerEtaClock ? ` (${trainerEtaClock})` : ""}
+                {rolling15mXpPerHour && rolling15mXpPerHour > 0 && (
+                  <span
+                    title="Calculado pelo ritmo real em que a barra de XP desceu nos últimos 15 minutos"
+                    className="rounded bg-blue-100 px-1.5 py-0.5 text-[9px] font-bold text-blue-800"
+                  >
+                    ritmo 15m
+                  </span>
+                )}
               </span>
               <span>
                 faltam <strong className="text-slate-900">{formatXpCompact(trainerXpRemaining)}</strong> XP
@@ -1078,14 +1165,36 @@ export const HuntView: React.FC<Props> = ({
                   Melhor agora
                 </span>
               )}
-              {activeAnalysis.calibratedMinutes && (
+              {activeAnalysis.calibratedMinutes ? (
                 <span
-                  title="Projeção ajustada automaticamente pelas suas sessões reais nessa caçada"
+                  title="Caminho deste mapa calibrado localmente pelas suas sessões reais — vale pra todos os times!"
                   className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2.5 py-0.5 text-xs font-bold text-teal-800"
                 >
-                  ✓ Calibrado ({activeAnalysis.calibratedMinutes}m reais)
+                  ✓ Calibrada ({activeAnalysis.calibratedMinutes}m · {activeAnalysis.calibratedSource === "manual" ? "manual" : "auto"})
                 </span>
-              )}
+              ) : isHuntMeasuredInGame(hunt.id) ? (
+                <span
+                  title="Tempo real entre bandos medido em jogo na versão V0.57"
+                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200"
+                >
+                  ✓ Medida no jogo
+                </span>
+              ) : null}
+              {activeAnalysis.walkStepActive === true ? (
+                <span
+                  title="Degrau de velocidade ativo (≥3%): seu treinador já anda no passo rápido entre bandos!"
+                  className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800 ring-1 ring-sky-200"
+                >
+                  👟 Passo rápido
+                </span>
+              ) : activeAnalysis.walkStepActive === false ? (
+                <span
+                  title="Sem 3–4% de velocidade o treinador anda 21% mais devagar entre bandos! Coloque 1 Arcanine/Dodrio/Pidgeot/Dugtrio ou 2 Voador/Normal no banco."
+                  className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200"
+                >
+                  🐢 Passo lento (+21% caminhada)
+                </span>
+              ) : null}
               {activeAnalysis.lockedByBadge && (
                 <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
                   🔒 Trancada: vença {activeAnalysis.lockedByBadge.leader} ({activeAnalysis.lockedByBadge.city})
@@ -1184,6 +1293,16 @@ export const HuntView: React.FC<Props> = ({
             className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
           >
             Ver as outras caçadas ({analyses.length})
+          </button>
+
+          <button
+            type="button"
+            onClick={openCalibrateModal}
+            title="Copie tempo, abates e XP/h de ~10 min nesta caçada para ensinar o caminho exato deste mapa — vale pra qualquer time!"
+            className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50/70 px-3 py-1.5 text-xs font-bold text-teal-900 transition hover:bg-teal-100"
+          >
+            <SlidersHorizontal className="h-3.5 w-3.5" />
+            Acertar com o jogo
           </button>
 
           {currentSetupAnalysis && !sess && (
@@ -2144,6 +2263,116 @@ export const HuntView: React.FC<Props> = ({
             Ver plano completo
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
+        </div>
+      )}
+
+      {/* MANUAL "ACERTAR COM O JOGO" PHYSICAL MAP CALIBRATION MODAL */}
+      {calibrateOpen && (
+        <div
+          onClick={() => setCalibrateOpen(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 p-4 backdrop-blur-xs"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md space-y-3 rounded-2xl bg-white p-5 shadow-2xl"
+          >
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h3 className="flex items-center gap-1.5 text-base font-extrabold text-slate-950">
+                  <SlidersHorizontal className="h-4 w-4 text-teal-600" />
+                  Acertar com o jogo — {hunt.name}
+                </h3>
+                <p className="mt-0.5 text-xs text-slate-500">
+                  Copie tempo, abates e XP/h depois de ~10 min caçando aqui. O analisador descobre o ritmo exato do caminho deste mapa e passa a acertar <strong>qualquer outro time</strong> seu aqui!
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCalibrateOpen(false)}
+                className="rounded-lg p-1 text-slate-500 hover:bg-slate-100"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5 text-xs">
+              <label className="space-y-1">
+                <span className="font-bold text-slate-700">Tempo (min)</span>
+                <input
+                  type="number"
+                  min={2}
+                  max={300}
+                  value={calMinutes}
+                  onChange={(e) => setCalMinutes(e.target.value)}
+                  placeholder="10"
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-bold text-slate-900 outline-none focus:border-teal-500"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-bold text-slate-700">Abates (opc.)</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={calKills}
+                  onChange={(e) => setCalKills(e.target.value)}
+                  placeholder="180"
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-bold text-slate-900 outline-none focus:border-teal-500"
+                />
+              </label>
+              <label className="space-y-1">
+                <span className="font-bold text-slate-700">XP/h real</span>
+                <input
+                  type="text"
+                  value={calXpH}
+                  onChange={(e) => setCalXpH(e.target.value)}
+                  placeholder="152k"
+                  className="w-full rounded-lg border border-slate-300 px-2.5 py-1.5 text-sm font-bold text-slate-900 outline-none focus:border-teal-500"
+                />
+              </label>
+            </div>
+
+            {calError && (
+              <div className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs font-semibold text-rose-700">
+                {calError}
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              {activeAnalysis.calibratedMinutes ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    removeMapCalibration(hunt.id);
+                    setCalibrateOpen(false);
+                    onCalibrationChanged?.(`Calibração personalizada de "${hunt.name}" removida.`);
+                  }}
+                  className="text-xs font-bold text-rose-600 hover:underline"
+                >
+                  Remover calibração deste mapa
+                </button>
+              ) : (
+                <span className="text-[11px] text-slate-400">
+                  Salvo só no seu navegador (100% local)
+                </span>
+              )}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCalibrateOpen(false)}
+                  className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-50"
+                >
+                  Cancelar
+                </button>
+                <button
+                  type="button"
+                  onClick={handleSaveManualCalibration}
+                  className="rounded-lg bg-teal-600 px-4 py-1.5 text-xs font-extrabold text-white hover:bg-teal-700"
+                >
+                  Salvar no mapa
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
       )}
 

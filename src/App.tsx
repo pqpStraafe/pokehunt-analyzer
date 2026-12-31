@@ -31,7 +31,7 @@ import {
   type UpdateCheckResult,
 } from "./engine/updater";
 import { EMPTY_LIVE_META } from "./engine/liveMeta";
-import { getHuntCalibration, recordLiveHuntSample } from "./engine/liveCalibration";
+import { recordLiveHuntSample } from "./engine/liveCalibration";
 import type {
   CaptureEventRecord,
   LiveBoardsState,
@@ -47,7 +47,12 @@ import {
   formatMonLabel,
   getSpecies,
 } from "./engine/pokehuntMath";
-import { analyzeAllHunts, analyzeCurrentTeamAndHunt, analyzeSingleHunt } from "./engine/simulator";
+import {
+  analyzeAllHunts,
+  analyzeCurrentTeamAndHunt,
+  analyzeSingleHunt,
+  computeHuntSessionPhysics,
+} from "./engine/simulator";
 import type {
   ActionableAdvice,
   BenchPolicy,
@@ -253,6 +258,12 @@ export function App() {
     huntId: string | null;
     points: SessionHistoryPoint[];
   }>({ huntId: null, points: [] });
+  const [calRev, setCalRev] = useState(0);
+  const [rolling15mXpPerHour, setRolling15mXpPerHour] = useState<number | null>(null);
+  const xpDecayBufRef = useRef<{ sig: string; samples: { ts: number; rem: number }[] }>({
+    sig: "",
+    samples: [],
+  });
 
   // F2: Refs kept synchronized outside React state updaters (React 19 StrictMode pure!)
   const playerRef = useRef<PlayerState>(player);
@@ -579,7 +590,7 @@ export function App() {
   // Keep global `autoAnalyses` for Plano/Roster/Advice, and compute dedicated `huntAnalyses` when a lead is pinned!
   const autoAnalyses = useMemo(
     () => analyzeAllHunts(simPlayer, goal, showAllHunts, benchPolicy),
-    [simPlayer, goal, showAllHunts, benchPolicy]
+    [simPlayer, goal, showAllHunts, benchPolicy, calRev]
   );
 
   const effectivePinnedLeadUid = useMemo(() => {
@@ -595,7 +606,7 @@ export function App() {
       effectivePinnedLeadUid != null
         ? analyzeAllHunts(simPlayer, goal, showAllHunts, benchPolicy, effectivePinnedLeadUid)
         : autoAnalyses,
-    [effectivePinnedLeadUid, simPlayer, goal, showAllHunts, benchPolicy, autoAnalyses]
+    [effectivePinnedLeadUid, simPlayer, goal, showAllHunts, benchPolicy, autoAnalyses, calRev]
   );
 
   const activeAnalysis = useMemo(() => {
@@ -618,10 +629,75 @@ export function App() {
 
   const currentSetupAnalysis = useMemo(
     () => analyzeCurrentTeamAndHunt(simPlayer, autoAnalyses),
-    [simPlayer, autoAnalyses]
+    [simPlayer, autoAnalyses, calRev]
   );
 
-  // Local self-calibration: learn from verified >=3m live sessions (100% browser-local, drift-free!)
+  // Rolling 15-minute real trainer XP decay tracker (resets cleanly on hunt, team, level, or bonus change!)
+  useEffect(() => {
+    if (
+      player.source !== "live" ||
+      typeof player.trainerXp !== "number" ||
+      typeof player.trainerXpNeeded !== "number" ||
+      player.trainerXpNeeded <= player.trainerXp
+    ) {
+      setRolling15mXpPerHour(null);
+      return;
+    }
+    const sig = [
+      player.currentHuntId ?? "",
+      player.trainerLevel,
+      player.activeUid ?? "",
+      player.party.map((m) => m.uid).join(","),
+      player.premiumBonusPercent ?? 0,
+      player.scrollBonusPercent ?? 0,
+      player.hudXpBonusPercent ?? 0,
+    ].join("|");
+    const now = Date.now();
+    const rem = player.trainerXpNeeded - player.trainerXp;
+    const buf = xpDecayBufRef.current;
+    if (buf.sig !== sig) {
+      xpDecayBufRef.current = { sig, samples: [{ ts: now, rem }] };
+      setRolling15mXpPerHour(null);
+      return;
+    }
+    const cutoff = now - 15 * 60_000;
+    const nextSamples = buf.samples.filter((s) => s.ts >= cutoff);
+    const last = nextSamples[nextSamples.length - 1];
+    if (!last || now - last.ts >= 15_000 || last.rem !== rem) {
+      nextSamples.push({ ts: now, rem });
+    }
+    xpDecayBufRef.current = { sig, samples: nextSamples };
+    const first = nextSamples[0];
+    const newest = nextSamples[nextSamples.length - 1];
+    const spanMs = newest.ts - first.ts;
+    const drop = first.rem - newest.rem;
+    if (spanMs >= 60_000 && drop > 0) {
+      const measured = (drop / spanMs) * 3_600_000;
+      const baseRate =
+        player.liveSession &&
+        player.liveSession.isTrainerXp !== false &&
+        player.liveSession.trainerXpPerHour > 0
+          ? player.liveSession.trainerXpPerHour
+          : currentSetupAnalysis?.trainerXpPerHour ?? measured;
+      const blendW = Math.min(1, spanMs / (5 * 60_000));
+      setRolling15mXpPerHour(Math.round(baseRate * (1 - blendW) + measured * blendW));
+    }
+  }, [
+    player.source,
+    player.currentHuntId,
+    player.trainerLevel,
+    player.trainerXp,
+    player.trainerXpNeeded,
+    player.activeUid,
+    player.party,
+    player.premiumBonusPercent,
+    player.scrollBonusPercent,
+    player.hudXpBonusPercent,
+    player.liveSession,
+    currentSetupAnalysis,
+  ]);
+
+  // Physical per-map self-calibration: learn map walk rhythm from verified >=3m live sessions (100% browser-local!)
   const lastCalRecordedRef = useRef<Record<string, number>>({});
   useEffect(() => {
     if (player.source !== "live" || !player.currentHuntId || !player.liveSession) return;
@@ -639,9 +715,13 @@ export function App() {
     const lastAt = lastCalRecordedRef.current[player.currentHuntId] ?? 0;
     if (now - lastAt < 120_000) return;
 
-    // Divide out any existing calibration factor so we always record real / uncalibrated_model (zero drift!)
-    const prevFactor = getHuntCalibration(player.currentHuntId)?.factor ?? 1;
-    const uncalibratedProjected = currentSetupAnalysis.trainerXpPerHour / prevFactor;
+    const activeIdx = Math.max(
+      0,
+      player.party.findIndex((m) => m.uid === player.activeUid)
+    );
+    const phys = computeHuntSessionPhysics(player.currentHuntId, player.party, activeIdx, player);
+    if (!phys) return;
+
     if (
       recordLiveHuntSample({
         huntId: player.currentHuntId,
@@ -649,15 +729,23 @@ export function App() {
         elapsedMinutes: sess.elapsedMs / 60_000,
         kills: sess.kills,
         realXpPerHour: sess.trainerXpPerHour,
-        projectedXpPerHour: uncalibratedProjected,
+        projectedXpPerHour: phys.projectedXpPerHour,
+        packAvg: phys.packAvg,
+        fightSecPerPack: phys.fightSecPerPack,
+        bossSecPerPack: phys.bossSecPerPack,
+        walkStepMult: phys.walkStepMult,
+        xpPerKillEff: phys.xpPerKillEff,
       })
     ) {
       lastCalRecordedRef.current[player.currentHuntId] = now;
+      setCalRev((r) => r + 1);
     }
   }, [
     player.source,
     player.currentHuntId,
     player.liveSession,
+    player.party,
+    player.activeUid,
     currentSetupAnalysis,
   ]);
 
@@ -967,10 +1055,15 @@ export function App() {
                 recentLevelUps={recentLevelUps}
                 docked={docked}
                 sessionHistory={sessionHistory.points}
+                rolling15mXpPerHour={rolling15mXpPerHour}
                 pinnedLeadUid={effectivePinnedLeadUid}
                 onPinLead={(uid) => {
                   setPinnedLeadUid(uid);
                   setSelectedHuntId(null);
+                }}
+                onCalibrationChanged={(msg) => {
+                  setCalRev((r) => r + 1);
+                  if (msg) showToast(msg);
                 }}
                 onSelectHunt={(id) => setSelectedHuntId(id)}
                 goal={goal}

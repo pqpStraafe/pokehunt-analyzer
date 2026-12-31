@@ -126,6 +126,7 @@ export const PASSIVE_PT: Record<PassiveKey, string> = {
   duro: "passiva de defesa",
   drena: "passiva de dreno",
   xp: "passiva de XP",
+  ouro: "passiva de PokeGold (+ouro/captura/chefe)",
   efeito: "passiva de efeito",
   regen: "passiva de regeneração",
   esquiva: "passiva de esquiva",
@@ -142,6 +143,7 @@ export const PASSIVE_SHORT_PT: Record<PassiveKey, string> = {
   duro: "Defesa",
   drena: "Dreno",
   xp: "XP",
+  ouro: "Ouro",
   efeito: "Efeito",
   regen: "Regen",
   esquiva: "Esquiva",
@@ -295,10 +297,9 @@ export function ivStatBonus(mon: PokeMon | undefined, idx: number): number {
   return (mon.iv[idx] - 15) / 2;
 }
 
-export function maxFusionOf(mon: PokeMon): number {
-  const t = tierOf(mon);
-  const base = DB.constants.maxFusion[t] ?? 1;
-  return Math.min(10, base + (mon.sh ? 1 : 0));
+export function maxFusionOf(_mon?: PokeMon): number {
+  // PokéHunt V0.57: Fusion goes up to +10 in ALL Tiers (D, C, B, A, S)!
+  return 10;
 }
 
 export function effectiveLevel(lv: number): number {
@@ -428,9 +429,15 @@ export function calcHuntAtkStat(mon: PokeMon, isPhysical?: boolean, trainerLevel
   return (Math.round(maxVal * 0.7) + maxVal) / 2;
 }
 
+// V0.57 Player Pokémon attack interval (`s1` in chunk-ROYBPCOJ.js): 2300 - spe * 5, clamped [1200, 2400] ms
 export function calcAttackIntervalMs(mon: PokeMon): number {
   const sp = getSpecies(mon.sp);
   const spe = sp.spe + ivStatBonus(mon, 5);
+  return Math.round(Math.max(1200, Math.min(2400, 2300 - spe * 5)));
+}
+
+// Wild Pokémon attack interval (`yo` in chunk-ROYBPCOJ.js): still uses 2700 - spe * 10, clamped [1200, 2400] ms
+export function calcWildAttackIntervalMs(spe: number): number {
   return Math.round(Math.max(1200, Math.min(2400, 2700 - spe * 10)));
 }
 
@@ -617,12 +624,12 @@ export function evaluateTeamSynergies(party: PokeMon[], activeIndex = 0): TeamSy
     typePerks[k] = Math.min(cap, pct / 100);
   }
 
-  // 3. Bench passives (Ci): 50% of max passive per unique evo line, capped at 10% per stat (fantasma & cura do NOT lend!)
+  // 3. Bench passives (`Xl` in chunk-ROYBPCOJ.js): 50% of max passive per unique evo line, capped at 10% per stat (`fantasma`, `cura`, `ouro` do NOT lend!)
   const benchByStatAndRoot = new Map<string, Map<string, number>>();
   party.forEach((mon, idx) => {
     if (idx === activeIndex) return;
     const passive = SPECIES_MAP.get(mon.sp)?.passive;
-    if (!passive || passive.k === "fantasma" || passive.k === "cura") return;
+    if (!passive || passive.k === "fantasma" || passive.k === "cura" || passive.k === "ouro") return;
     const root = evoRoot(mon.sp);
     if (!benchByStatAndRoot.has(passive.k)) benchByStatAndRoot.set(passive.k, new Map());
     const rootMap = benchByStatAndRoot.get(passive.k)!;

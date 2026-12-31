@@ -8,6 +8,7 @@ export type PassiveKey =
   | "critico"
   | "veloz"
   | "xp"
+  | "ouro"
   | "regen"
   | "esquiva"
   | "cura"
@@ -385,6 +386,11 @@ export interface HuntAnalysis {
   lockedByBadge?: { id: string; leader: string; city: string; recLv: number } | null;
   calibratedMinutes?: number;
   calibratedRatio?: number;
+  calibratedSource?: "auto" | "manual";
+  walkStepActive?: boolean;
+  walkSecBetweenPacks?: number;
+  lapTimeSec?: number;
+  respawnSec?: number;
   wildLevelRange: [number, number];
   levelDelta: number;
   synergy: TeamSynergySummary;
