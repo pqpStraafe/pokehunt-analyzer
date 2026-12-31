@@ -24,6 +24,29 @@ declare const chrome:
   | undefined;
 
 const DOCK_STORAGE_KEY = "pokehunt-analyzer:dock";
+const DOCK_WIDTH_KEY = "pokehunt-analyzer:dock-w";
+const DEFAULT_DOCK_WIDTH = 520;
+const MIN_DOCK_WIDTH = 440;
+const MAX_DOCK_WIDTH = 720;
+const MIN_SPLIT_VIEWPORT_WIDTH = 960;
+
+function readSavedDockWidth(): number {
+  try {
+    const n = Number(window.localStorage.getItem(DOCK_WIDTH_KEY));
+    if (Number.isFinite(n) && n >= MIN_DOCK_WIDTH && n <= MAX_DOCK_WIDTH) return Math.round(n);
+  } catch {
+    // ignore
+  }
+  return DEFAULT_DOCK_WIDTH;
+}
+
+function saveDockWidth(px: number): void {
+  try {
+    window.localStorage.setItem(DOCK_WIDTH_KEY, String(Math.round(px)));
+  } catch {
+    // ignore
+  }
+}
 
 function resolveAppUrl(): string {
   if (__DRAWER_CHANNEL__ === "ext") {
@@ -72,8 +95,23 @@ function mountDrawer(): void {
   let latestSnapshot: Record<string, unknown> | null = null;
   let drawerOpen = false;
   let dockMode = readSavedDock();
+  let dockWidth = readSavedDockWidth();
+  let isSplitPushed = false;
   let iframe: HTMLIFrameElement | null = null;
   let iframeLoaded = false;
+
+  // Inject host-page split-screen stylesheet so Dock Mode pushes PokéHunt (including fixed HUD,
+  // "Esta Sessão", Chat, header & canvas) cleanly to the left without covering a single pixel!
+  if (!document.getElementById("pokehunt-analyzer-dock-style")) {
+    const styleEl = document.createElement("style");
+    styleEl.id = "pokehunt-analyzer-dock-style";
+    styleEl.textContent = [
+      "html.ph-analyzer-docked{overflow:hidden!important;background:#0c1017!important;}",
+      "html.ph-analyzer-docked>body{width:calc(100vw - var(--ph-dock-w, 520px))!important;max-width:calc(100vw - var(--ph-dock-w, 520px))!important;min-width:0!important;height:100dvh!important;margin:0!important;position:relative!important;transform:translateZ(0)!important;overflow:hidden!important;box-sizing:border-box!important;}",
+      "#pokehunt-analyzer-resize:hover,#pokehunt-analyzer-resize[data-dragging='1']{background:rgba(59,130,246,0.65)!important;}",
+    ].join("");
+    (document.head || document.documentElement).append(styleEl);
+  }
 
   const root = document.createElement("div");
   root.id = "pokehunt-analyzer-root";
@@ -162,10 +200,130 @@ function mountDrawer(): void {
     "cursor:pointer",
   ].join(";");
 
-  panel.append(fallbackClose);
+  const resizeHandle = document.createElement("div");
+  resizeHandle.id = "pokehunt-analyzer-resize";
+  resizeHandle.title = "Arraste para redimensionar a largura do painel (duplo clique restaura)";
+  resizeHandle.style.cssText = [
+    "position:absolute",
+    "top:0",
+    "left:0",
+    "bottom:0",
+    "width:6px",
+    "z-index:20",
+    "cursor:col-resize",
+    "display:none",
+    "background:rgba(148,163,184,0.22)",
+    "transition:background 0.14s ease",
+  ].join(";");
+
+  panel.append(resizeHandle, fallbackClose);
   backdrop.append(panel);
   root.append(fab, backdrop);
   document.documentElement.append(root);
+
+  function computeEffectiveDockWidth(): number {
+    const vw = typeof window.innerWidth === "number" && window.innerWidth > 0 ? window.innerWidth : 1440;
+    const maxAllowed = Math.max(MIN_DOCK_WIDTH, Math.min(MAX_DOCK_WIDTH, Math.floor(vw * 0.48)));
+    return Math.max(MIN_DOCK_WIDTH, Math.min(dockWidth, maxAllowed));
+  }
+
+  function notifyGameResize(): void {
+    try {
+      if (typeof window.dispatchEvent === "function" && typeof Event === "function") {
+        window.dispatchEvent(new Event("resize"));
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  function syncSplitScreenPush(): void {
+    const vw = typeof window.innerWidth === "number" && window.innerWidth > 0 ? window.innerWidth : 1440;
+    const shouldPush = drawerOpen && dockMode && vw >= MIN_SPLIT_VIEWPORT_WIDTH;
+    const effW = computeEffectiveDockWidth();
+
+    if (shouldPush) {
+      document.documentElement.style?.setProperty?.("--ph-dock-w", `${effW}px`);
+      document.documentElement.classList?.add?.("ph-analyzer-docked");
+      panel.style.width = `${effW}px`;
+      panel.style.boxShadow = "-1px 0 0 rgba(148,163,184,0.28)";
+      resizeHandle.style.display = "block";
+    } else {
+      document.documentElement.classList?.remove?.("ph-analyzer-docked");
+      document.documentElement.style?.removeProperty?.("--ph-dock-w");
+      panel.style.boxShadow = "-12px 0 40px rgba(15,23,42,0.35)";
+      resizeHandle.style.display = "none";
+      if (dockMode) {
+        panel.style.width = "min(520px,94vw)";
+      }
+    }
+
+    if (shouldPush !== isSplitPushed || shouldPush) {
+      isSplitPushed = shouldPush;
+      notifyGameResize();
+      requestAnimationFrame(notifyGameResize);
+    }
+  }
+
+  // Draggable split-screen divider (just like Chrome DevTools!)
+  let draggingResize = false;
+  resizeHandle.addEventListener("pointerdown", (e: PointerEvent) => {
+    if (!dockMode || !drawerOpen) return;
+    e.preventDefault();
+    draggingResize = true;
+    resizeHandle.dataset.dragging = "1";
+    panel.style.transition = "none";
+    if (iframe) iframe.style.pointerEvents = "none";
+    try {
+      resizeHandle.setPointerCapture?.(e.pointerId);
+    } catch {
+      // ignore
+    }
+  });
+  window.addEventListener("pointermove", (e: PointerEvent) => {
+    if (!draggingResize) return;
+    const vw = typeof window.innerWidth === "number" && window.innerWidth > 0 ? window.innerWidth : 1440;
+    const rawW = vw - e.clientX;
+    const maxAllowed = Math.max(MIN_DOCK_WIDTH, Math.min(MAX_DOCK_WIDTH, Math.floor(vw * 0.48)));
+    dockWidth = Math.max(MIN_DOCK_WIDTH, Math.min(Math.round(rawW), maxAllowed));
+    syncSplitScreenPush();
+  });
+  const endResizeDrag = () => {
+    if (!draggingResize) return;
+    draggingResize = false;
+    delete resizeHandle.dataset.dragging;
+    panel.style.transition = "transform 0.18s cubic-bezier(0.2,0.8,0.2,1),width 0.18s ease";
+    if (iframe) iframe.style.pointerEvents = "auto";
+    saveDockWidth(dockWidth);
+    notifyGameResize();
+  };
+  window.addEventListener("pointerup", endResizeDrag);
+  window.addEventListener("pointercancel", endResizeDrag);
+  resizeHandle.addEventListener("dblclick", () => {
+    dockWidth = DEFAULT_DOCK_WIDTH;
+    saveDockWidth(dockWidth);
+    syncSplitScreenPush();
+  });
+  window.addEventListener("resize", () => {
+    if (drawerOpen && dockMode && !draggingResize) {
+      const vw = typeof window.innerWidth === "number" && window.innerWidth > 0 ? window.innerWidth : 1440;
+      const shouldPush = vw >= MIN_SPLIT_VIEWPORT_WIDTH;
+      const effW = computeEffectiveDockWidth();
+      if (shouldPush) {
+        document.documentElement.style?.setProperty?.("--ph-dock-w", `${effW}px`);
+        document.documentElement.classList?.add?.("ph-analyzer-docked");
+        panel.style.width = `${effW}px`;
+        resizeHandle.style.display = "block";
+        isSplitPushed = true;
+      } else if (isSplitPushed) {
+        document.documentElement.classList?.remove?.("ph-analyzer-docked");
+        document.documentElement.style?.removeProperty?.("--ph-dock-w");
+        panel.style.width = "min(520px,94vw)";
+        resizeHandle.style.display = "none";
+        isSplitPushed = false;
+      }
+    }
+  });
 
   function postToIframe(payload: unknown): void {
     if (!iframe || !iframeLoaded || !iframe.contentWindow || !expectedAppOrigin) return;
@@ -181,7 +339,6 @@ function mountDrawer(): void {
 
   function applyDockLayout(): void {
     if (dockMode) {
-      panel.style.width = "min(560px,94vw)";
       backdrop.style.background = "transparent";
       backdrop.style.pointerEvents = "none";
     } else {
@@ -189,6 +346,7 @@ function mountDrawer(): void {
       backdrop.style.background = "rgba(15,23,42,0.42)";
       backdrop.style.pointerEvents = "auto";
     }
+    syncSplitScreenPush();
   }
 
   function pushSnapshotToIframe(): void {
@@ -234,6 +392,7 @@ function mountDrawer(): void {
       postCmdToBridge("open", { kind: "drawer-state", open: true });
       if (iframeLoaded && latestSnapshot) pushSnapshotToIframe();
     } else {
+      syncSplitScreenPush();
       panel.style.transform = "translateX(100%)";
       window.setTimeout(() => {
         if (!drawerOpen) backdrop.style.display = "none";
