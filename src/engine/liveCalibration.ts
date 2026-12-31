@@ -2,7 +2,7 @@
 // Learns each map's hidden walking rhythm (walkSecBetweenPacks) from real sessions (>=3 min) OR manual
 // "Acertar com o jogo" inputs so ONE session calibrates that hunt for EVERY OTHER TEAM you test on it!
 
-const STORAGE_KEY = "pokehunt_analyzer_calibration_v2";
+const STORAGE_KEY = "pokehunt_analyzer_calibration_v4";
 const MAX_ENTRIES = 80;
 const TTL_MS = 30 * 86_400_000; // 30 days
 
@@ -150,7 +150,8 @@ export function recordLiveHuntSample(params: {
   xpPerKillEff?: number;
 }): boolean {
   const { huntId, leadSp, elapsedMinutes, kills, realXpPerHour, projectedXpPerHour } = params;
-  if (!huntId || elapsedMinutes < 3 || kills < 40) return false;
+  // Require >= 5 min & >= 80 kills (matches HuntDex TODOS.min = 5) so short/noisy sessions never poison calibration!
+  if (!huntId || elapsedMinutes < 5 || kills < 80) return false;
   if (realXpPerHour <= 0 || projectedXpPerHour <= 0) return false;
   const rawRatio = realXpPerHour / projectedXpPerHour;
   if (!Number.isFinite(rawRatio) || rawRatio < 0.45 || rawRatio > 1.85) return false;

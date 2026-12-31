@@ -7,17 +7,20 @@ import {
   FlaskConical,
   Lightbulb,
   Loader2,
+  Moon,
   PanelRightClose,
   PanelRightOpen,
   Plug,
   RefreshCw,
   Sparkles,
+  Sun,
   Trophy,
   Users,
   X,
 } from "lucide-react";
 import { DEMO_PLAYER_STATE } from "./data/demoState";
 import { evaluateRoster, generateActionableAdvice } from "./engine/advisor";
+import { getDayTypes } from "./engine/eventsCalendar";
 import { computeHyperXpPlan } from "./engine/hyperXp";
 import {
   isRunningInExtension,
@@ -25,6 +28,7 @@ import {
   sendLiveCommand,
 } from "./engine/liveBridge";
 import {
+  APP_VERSION,
   checkForUpdates,
   dismissUpdateVersion,
   isVersionDismissed,
@@ -44,9 +48,11 @@ import type {
 } from "./engine/liveMetaTypes";
 import {
   HUNT_MAP,
+  TYPE_PT,
   formatMonLabel,
   getSpecies,
 } from "./engine/pokehuntMath";
+import { getTypeTheme } from "./utils/format";
 import {
   analyzeAllHunts,
   analyzeCurrentTeamAndHunt,
@@ -245,6 +251,27 @@ export function App() {
   const [rosterSheetSeq, setRosterSheetSeq] = useState(0);
   const [connectOpen, setConnectOpen] = useState(false);
   const [docked, setDocked] = useState(false);
+  const [theme, setTheme] = useState<"light" | "dark">(() => {
+    try {
+      const saved = window.localStorage.getItem("pokehunt_analyzer_theme");
+      if (saved === "dark" || saved === "light") return saved;
+      if (window.matchMedia?.("(prefers-color-scheme: dark)").matches) return "dark";
+    } catch {
+      // ignore
+    }
+    return "light";
+  });
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    try {
+      window.localStorage.setItem("pokehunt_analyzer_theme", theme);
+    } catch {
+      // ignore
+    }
+  }, [theme]);
+
+  const dayTypes = useMemo(() => getDayTypes(), []);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
@@ -697,20 +724,26 @@ export function App() {
     currentSetupAnalysis,
   ]);
 
-  // Physical per-map self-calibration: learn map walk rhythm from verified >=3m live sessions (100% browser-local!)
+  // Physical per-map self-calibration: learn ONLY from stable >=5m & >=80 kill sessions where move order isn't tanking DPS!
   const lastCalRecordedRef = useRef<Record<string, number>>({});
   useEffect(() => {
     if (player.source !== "live" || !player.currentHuntId || !player.liveSession) return;
     const sess = player.liveSession;
     if (
       sess.isTrainerXp === false ||
-      sess.elapsedMs < 180_000 ||
-      sess.kills < 40 ||
+      sess.elapsedMs < 300_000 ||
+      sess.kills < 80 ||
       sess.trainerXpPerHour <= 0
     ) {
       return;
     }
-    if (!currentSetupAnalysis || currentSetupAnalysis.hunt.id !== player.currentHuntId) return;
+    if (
+      !currentSetupAnalysis ||
+      currentSetupAnalysis.hunt.id !== player.currentHuntId ||
+      (currentSetupAnalysis.moveOrderLossPct ?? 0) >= 8
+    ) {
+      return;
+    }
     const now = Date.now();
     const lastAt = lastCalRecordedRef.current[player.currentHuntId] ?? 0;
     if (now - lastAt < 120_000) return;
@@ -834,19 +867,28 @@ export function App() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900">
-      {/* Single-Row Sticky 56px Header (Never wraps, shows trainer Lv + XP even in 560px Dock!) */}
-      <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 backdrop-blur-sm">
-        <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-2 px-3 sm:px-4">
-          {/* Left: Brand + Compact Trainer Status (visible even at 560px!) */}
-          <div className="flex shrink-0 items-center gap-2">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-blue-600 text-white shadow-xs">
+    <div className="min-h-screen transition-colors duration-150" style={{ backgroundColor: "var(--ph-canvas)", color: "var(--ph-text)" }}>
+      {/* Sleek Pokédex-Inspired Sticky Header */}
+      <header className="sticky top-0 z-30 border-b border-slate-200/90 bg-white/95 shadow-2xs backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-7xl items-center justify-between gap-2 px-3 sm:px-5">
+          {/* Left: Pokédex Brand + Micro-LEDs + Trainer Status + Tipo do Dia */}
+          <div className="flex shrink-0 items-center gap-2.5">
+            <div className="relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-gradient-to-br from-rose-600 to-red-700 text-white shadow-sm ring-1 ring-inset ring-white/25">
               <Sparkles className="h-4 w-4" />
+              <span className="absolute -bottom-0.5 -right-0.5 flex h-3 w-3 items-center justify-center rounded-full bg-sky-400 ring-2 ring-white dark:ring-slate-900" />
             </div>
             <div className="leading-tight">
-              <div className="flex items-center gap-1.5 text-xs font-extrabold tracking-tight text-slate-950">
-                <span className="hidden sm:inline">PokéHunt</span>
+              <div className="flex items-center gap-1.5 text-xs font-black tracking-tight text-slate-950">
+                <span className="hidden sm:inline">PokéHunt Analyzer</span>
                 <span className="sm:hidden">Nv {player.trainerLevel}</span>
+                <span className="hidden rounded bg-slate-100 px-1 py-0.5 text-[9px] font-bold text-slate-500 sm:inline">
+                  v{APP_VERSION}
+                </span>
+                <span className="hidden items-center gap-0.5 sm:inline-flex" aria-hidden="true">
+                  <i className="h-1.5 w-1.5 rounded-full bg-rose-500" />
+                  <i className="h-1.5 w-1.5 rounded-full bg-amber-400" />
+                  <i className="h-1.5 w-1.5 rounded-full bg-emerald-500" />
+                </span>
                 {trainerLevelUpBadge && (
                   <span className="rounded bg-emerald-100 px-1 py-0.5 text-[9px] font-extrabold text-emerald-700">
                     ↑ Nv {trainerLevelUpBadge.toLv}!
@@ -855,14 +897,14 @@ export function App() {
               </div>
               <div className="flex items-center gap-1.5 text-[10px] font-semibold text-slate-500">
                 <span className="hidden sm:inline">
-                  {player.trainerName} · Nv {player.trainerLevel}
+                  {player.trainerName} · <strong className="num text-slate-700">Nv {player.trainerLevel}</strong>
                 </span>
                 {player.trainerXpPct !== undefined && (
                   <span
                     title={`XP do Treinador: ${player.trainerXpPct}% para o Nv ${player.trainerLevel + 1}`}
-                    className="inline-flex items-center gap-1 text-[9px] font-bold text-blue-600"
+                    className="num inline-flex items-center gap-1 text-[9px] font-bold text-blue-600"
                   >
-                    <span className="inline-block h-1.5 w-8 overflow-hidden rounded-full bg-slate-200">
+                    <span className="inline-block h-1.5 w-9 overflow-hidden rounded-full bg-slate-200">
                       <span
                         className="block h-full rounded-full bg-blue-500 transition-all duration-300"
                         style={{ width: `${Math.min(100, Math.max(0, player.trainerXpPct))}%` }}
@@ -871,16 +913,36 @@ export function App() {
                     {Math.floor(player.trainerXpPct)}%
                   </span>
                 )}
+                {dayTypes.length > 0 && !docked && (
+                  <span
+                    title="Tipo do Dia (+25% XP para Pokémon desses tipos em campo)"
+                    className="hidden items-center gap-1 pl-1 lg:inline-flex"
+                  >
+                    <span className="text-[9px] text-slate-400">· Hoje +25%:</span>
+                    {dayTypes.map((t) => {
+                      const th = getTypeTheme(t);
+                      return (
+                        <span
+                          key={t}
+                          style={{ backgroundColor: th.cardBg, color: th.cardText }}
+                          className="rounded-full px-1.5 py-0.2 text-[9px] font-extrabold leading-tight"
+                        >
+                          {TYPE_PT[t] ?? t}
+                        </span>
+                      );
+                    })}
+                  </span>
+                )}
               </div>
             </div>
           </div>
 
-          {/* Center: 6 Compact Tabs */}
-          <nav className="flex items-center gap-0.5 overflow-x-auto rounded-xl bg-slate-100 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+          {/* Center: 6 Clean Segmented Tabs */}
+          <nav className="flex items-center gap-0.5 overflow-x-auto rounded-xl border border-slate-200/80 bg-slate-100 p-1 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
             {[
-              { id: "hunts" as const, label: "Caçada", icon: <Compass className="h-3.5 w-3.5" /> },
-              { id: "roster" as const, label: "Pokémon", icon: <Users className="h-3.5 w-3.5" /> },
-              { id: "meta" as const, label: "Meta", icon: <Trophy className="h-3.5 w-3.5" /> },
+              { id: "hunts" as const, label: "Caçar", icon: <Compass className="h-3.5 w-3.5" /> },
+              { id: "roster" as const, label: "Meus", icon: <Users className="h-3.5 w-3.5" /> },
+              { id: "meta" as const, label: "Meta & Tiers", icon: <Trophy className="h-3.5 w-3.5" /> },
               { id: "progress" as const, label: "Progresso", icon: <Award className="h-3.5 w-3.5" /> },
               {
                 id: "advisor" as const,
@@ -894,16 +956,16 @@ export function App() {
                 key={t.id}
                 onClick={() => setTab(t.id)}
                 title={t.label}
-                className={`inline-flex shrink-0 items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold transition sm:px-2.5 ${
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-lg px-2.5 py-1.5 text-xs font-bold transition-all sm:px-3 ${
                   tab === t.id
-                    ? "bg-white text-slate-950 shadow-2xs"
+                    ? "bg-white text-slate-950 shadow-xs ring-1 ring-slate-200/80"
                     : "text-slate-600 hover:text-slate-900"
                 }`}
               >
-                {t.icon}
+                <span className={tab === t.id ? "text-blue-600" : ""}>{t.icon}</span>
                 <span className={tab === t.id ? "inline" : "hidden sm:inline"}>{t.label}</span>
                 {t.badge !== undefined && t.badge > 0 && (
-                  <span className="rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] leading-none font-extrabold text-white">
+                  <span className="num rounded-full bg-rose-500 px-1.5 py-0.5 text-[10px] leading-none font-extrabold text-white">
                     {t.badge}
                   </span>
                 )}
@@ -911,12 +973,22 @@ export function App() {
             ))}
           </nav>
 
-          {/* Right: Compact Live Pill + Dock Toggle + Integrated Close */}
+          {/* Right: Theme Toggle + Compact Live Pill + Dock + Close */}
           <div className="flex shrink-0 items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setTheme((prev) => (prev === "dark" ? "light" : "dark"))}
+              title={theme === "dark" ? "Mudar para Tema Claro" : "Mudar para Modo Noturno"}
+              aria-label="Alternar tema claro/escuro"
+              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-100 hover:text-slate-950"
+            >
+              {theme === "dark" ? <Sun className="h-4 w-4 text-amber-400" /> : <Moon className="h-4 w-4" />}
+            </button>
+
             <button
               onClick={() => setConnectOpen(true)}
               title="100% somente leitura (sem automação) · Conectar / Compartilhar / JSON"
-              className={`inline-flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs font-bold transition ${
+              className={`inline-flex h-8 items-center gap-1.5 rounded-lg border px-2.5 text-xs font-bold transition ${
                 player.source === "live"
                   ? "border-emerald-200 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
                   : "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
@@ -925,7 +997,7 @@ export function App() {
               <span
                 className={`h-2 w-2 rounded-full ${
                   player.source === "live"
-                    ? "bg-emerald-500"
+                    ? "bg-emerald-500 shadow-[0_0_6px_rgba(16,185,129,0.75)]"
                     : player.source === "import"
                       ? "bg-blue-500"
                       : "bg-amber-400"
@@ -934,7 +1006,7 @@ export function App() {
               {!inExt && <Plug className="h-3 w-3" />}
               <span className="hidden md:inline">
                 {player.source === "live"
-                  ? "Ao vivo · Leitura"
+                  ? "Ao vivo"
                   : player.source === "import"
                     ? "JSON"
                     : "Demo"}
@@ -950,14 +1022,14 @@ export function App() {
                       ? "Expandir painel (1080px)"
                       : "Modo Dock lateral (560px — ver jogo ao vivo · Alt+A abre/fecha)"
                   }
-                  className="rounded-lg border border-slate-200 bg-white p-1.5 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                 >
                   {docked ? <PanelRightOpen className="h-4 w-4" /> : <PanelRightClose className="h-4 w-4" />}
                 </button>
                 <button
                   onClick={() => sendLiveCommand({ kind: "close-drawer" })}
                   title="Fechar Analisador (Esc ou Alt+A)"
-                  className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-700 hover:bg-slate-100"
                 >
                   <X className="h-3.5 w-3.5" />
                 </button>
@@ -1024,7 +1096,7 @@ export function App() {
       )}
 
       {/* Main Content */}
-      <main className="mx-auto max-w-6xl px-3 py-5 sm:px-4">
+      <main className="mx-auto max-w-7xl px-3 py-5 sm:px-5">
         {awaitingLive && player.source !== "live" ? (
           <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-slate-200 bg-white px-6 py-14 text-center shadow-xs">
             <Loader2 className="h-7 w-7 animate-spin text-blue-600" />

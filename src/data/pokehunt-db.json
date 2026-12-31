@@ -17719,7 +17719,8 @@
         },
         {
           "sp": "venonat",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -17845,7 +17846,8 @@
         },
         {
           "sp": "shellder",
-          "weight": 0.0625
+          "weight": 0.0625,
+          "isRare": true
         }
       ],
       "bench": {
@@ -17890,24 +17892,25 @@
       "wildDmgMult": 0.7,
       "spawns": [
         {
-          "sp": "spearow",
-          "weight": 0.2
+          "sp": "pidgey",
+          "weight": 0.3
         },
         {
-          "sp": "pidgey",
-          "weight": 0.2
+          "sp": "nidoran_m",
+          "weight": 0.25
         },
         {
           "sp": "nidoran_f",
           "weight": 0.2
         },
         {
-          "sp": "nidoran_m",
+          "sp": "spearow",
           "weight": 0.2
         },
         {
           "sp": "doduo",
-          "weight": 0.2
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -17938,7 +17941,7 @@
         "doduo"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "rat-hunt-noite",
@@ -17971,7 +17974,8 @@
         },
         {
           "sp": "mr_mime",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -18137,7 +18141,8 @@
         },
         {
           "sp": "bulbasaur",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -18182,24 +18187,24 @@
       "wildDmgMult": 0.7,
       "spawns": [
         {
+          "sp": "grimer",
+          "weight": 0.25
+        },
+        {
+          "sp": "nidoran_m",
+          "weight": 0.25
+        },
+        {
           "sp": "lickitung",
           "weight": 0.2
         },
         {
           "sp": "eevee",
-          "weight": 0.2
+          "weight": 0.15
         },
         {
           "sp": "meowth",
-          "weight": 0.2
-        },
-        {
-          "sp": "nidoran_m",
-          "weight": 0.2
-        },
-        {
-          "sp": "grimer",
-          "weight": 0.2
+          "weight": 0.15
         }
       ],
       "bench": {
@@ -18230,7 +18235,7 @@
         "grimer"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "spider-hunt-folhas",
@@ -18609,7 +18614,8 @@
         },
         {
           "sp": "farfetchd",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -18910,7 +18916,8 @@
         },
         {
           "sp": "pinsir",
-          "weight": 0.0526
+          "weight": 0.0526,
+          "isRare": true
         }
       ],
       "bench": {
@@ -19081,7 +19088,8 @@
         },
         {
           "sp": "hitmonchan",
-          "weight": 0.0526
+          "weight": 0.0526,
+          "isRare": true
         }
       ],
       "bench": {
@@ -19193,7 +19201,8 @@
         },
         {
           "sp": "mr_mime",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -19318,7 +19327,8 @@
         },
         {
           "sp": "squirtle",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -19376,7 +19386,8 @@
         },
         {
           "sp": "mr_mime",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -19676,7 +19687,8 @@
         },
         {
           "sp": "wartortle",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -19722,19 +19734,20 @@
       "spawns": [
         {
           "sp": "ekans",
-          "weight": 0.25
-        },
-        {
-          "sp": "nidorina",
-          "weight": 0.25
+          "weight": 0.3143
         },
         {
           "sp": "grimer",
-          "weight": 0.25
+          "weight": 0.3143
         },
         {
           "sp": "koffing",
-          "weight": 0.25
+          "weight": 0.3143
+        },
+        {
+          "sp": "nidorina",
+          "weight": 0.0571,
+          "isRare": true
         }
       ],
       "bench": {
@@ -19764,7 +19777,7 @@
         "koffing"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "minotaur-hunt-areia",
@@ -19797,7 +19810,8 @@
         },
         {
           "sp": "abra",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -20144,7 +20158,8 @@
         },
         {
           "sp": "eevee",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -20363,20 +20378,20 @@
       "spawns": [
         {
           "sp": "nidorino",
-          "weight": 0.3077
-        },
-        {
-          "sp": "zubat",
-          "weight": 0.0769,
-          "isRare": true
+          "weight": 0.3143
         },
         {
           "sp": "ekans",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "grimer",
-          "weight": 0.3077
+          "weight": 0.3143
+        },
+        {
+          "sp": "zubat",
+          "weight": 0.0571,
+          "isRare": true
         }
       ],
       "bench": {
@@ -20406,7 +20421,7 @@
         "grimer"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "amazon-hunt",
@@ -20626,11 +20641,13 @@
         },
         {
           "sp": "hitmonlee",
-          "weight": 0.1
+          "weight": 0.1,
+          "isRare": true
         },
         {
           "sp": "hitmonchan",
-          "weight": 0.1
+          "weight": 0.1,
+          "isRare": true
         }
       ],
       "bench": {
@@ -20913,17 +20930,17 @@
       "wildDmgMult": 0.08116,
       "spawns": [
         {
-          "sp": "pidgeotto",
-          "weight": 0.1111,
-          "isRare": true
-        },
-        {
           "sp": "fearow",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "doduo",
-          "weight": 0.4444
+          "weight": 0.4717
+        },
+        {
+          "sp": "pidgeotto",
+          "weight": 0.0566,
+          "isRare": true
         }
       ],
       "bench": {
@@ -20952,7 +20969,7 @@
         "doduo"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "rorc-hunt-aurora",
@@ -21107,7 +21124,8 @@
         },
         {
           "sp": "chansey",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -21336,7 +21354,8 @@
         },
         {
           "sp": "mr_mime",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -21398,7 +21417,8 @@
         },
         {
           "sp": "charmeleon",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -21625,7 +21645,8 @@
         },
         {
           "sp": "lickitung",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -21687,7 +21708,8 @@
         },
         {
           "sp": "wartortle",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -21987,7 +22009,7 @@
       "spawns": [
         {
           "sp": "haunter",
-          "weight": 0.25
+          "weight": 0.45
         },
         {
           "sp": "arbok",
@@ -21999,7 +22021,8 @@
         },
         {
           "sp": "ninetales",
-          "weight": 0.25
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -22029,7 +22052,7 @@
         "ninetales"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "swampling-hunt-noite",
@@ -22066,7 +22089,8 @@
         },
         {
           "sp": "wartortle",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -22112,15 +22136,15 @@
       "spawns": [
         {
           "sp": "arbok",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "golbat",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "koffing",
-          "weight": 0.1111,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -22150,7 +22174,7 @@
         "koffing"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "swampling-hunt-areia",
@@ -22414,19 +22438,21 @@
       "spawns": [
         {
           "sp": "pinsir",
-          "weight": 0.25
+          "weight": 0.4386
         },
         {
           "sp": "raticate",
-          "weight": 0.25
+          "weight": 0.4386
         },
         {
           "sp": "venomoth",
-          "weight": 0.25
+          "weight": 0.0702,
+          "isRare": true
         },
         {
           "sp": "beedrill",
-          "weight": 0.25
+          "weight": 0.0526,
+          "isRare": true
         }
       ],
       "bench": {
@@ -22456,7 +22482,7 @@
         "beedrill"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "minotaur-hunt-neve",
@@ -22489,7 +22515,8 @@
         },
         {
           "sp": "mr_mime",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -22673,7 +22700,8 @@
         },
         {
           "sp": "farfetchd",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -22731,7 +22759,8 @@
         },
         {
           "sp": "mr_mime",
-          "weight": 0.1
+          "weight": 0.1,
+          "isRare": true
         }
       ],
       "bench": {
@@ -22857,7 +22886,8 @@
         },
         {
           "sp": "wartortle",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -22903,15 +22933,16 @@
       "spawns": [
         {
           "sp": "graveler",
-          "weight": 0.3333
-        },
-        {
-          "sp": "rhyhorn",
-          "weight": 0.3333
+          "weight": 0.4623
         },
         {
           "sp": "aerodactyl",
-          "weight": 0.3333
+          "weight": 0.4811
+        },
+        {
+          "sp": "rhyhorn",
+          "weight": 0.0566,
+          "isRare": true
         }
       ],
       "bench": {
@@ -22940,7 +22971,7 @@
         "aerodactyl"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "troll-hunt-aurora",
@@ -22961,15 +22992,15 @@
       "spawns": [
         {
           "sp": "electrode",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "pikachu",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "electabuzz",
-          "weight": 0.1111,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -22999,7 +23030,7 @@
         "electabuzz"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "blue-djinn-hunt-chuva",
@@ -23019,20 +23050,20 @@
       "wildDmgMult": 0.08168,
       "spawns": [
         {
-          "sp": "poliwhirl",
-          "weight": 0.3077
+          "sp": "kingler",
+          "weight": 0.3143
         },
         {
-          "sp": "kingler",
-          "weight": 0.3077
+          "sp": "poliwhirl",
+          "weight": 0.3143
         },
         {
           "sp": "slowpoke",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "seel",
-          "weight": 0.0769,
+          "weight": 0.0571,
           "isRare": true
         }
       ],
@@ -23063,7 +23094,7 @@
         "seel"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "gloom-ghost-wolf-hunt-nevoa",
@@ -23100,7 +23131,8 @@
         },
         {
           "sp": "farfetchd",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -23216,7 +23248,8 @@
         },
         {
           "sp": "dragonair",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -23386,7 +23419,8 @@
         },
         {
           "sp": "chansey",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -23662,15 +23696,15 @@
       "spawns": [
         {
           "sp": "primeape",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "hitmonlee",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "machoke",
-          "weight": 0.1111,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -23700,7 +23734,7 @@
         "machoke"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "gloom-ghost-wolf-hunt-neve",
@@ -23721,15 +23755,15 @@
       "spawns": [
         {
           "sp": "electrode",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "pikachu",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "electabuzz",
-          "weight": 0.1111,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -23759,7 +23793,7 @@
         "electabuzz"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "minotaur-hunt-nevoa",
@@ -23780,15 +23814,15 @@
       "spawns": [
         {
           "sp": "fearow",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "farfetchd",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "dodrio",
-          "weight": 0.1111,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -23818,7 +23852,7 @@
         "dodrio"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "ab-bonelord-hunt",
@@ -23972,7 +24006,8 @@
         },
         {
           "sp": "farfetchd",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -24093,7 +24128,8 @@
         },
         {
           "sp": "chansey",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -24155,7 +24191,8 @@
         },
         {
           "sp": "kangaskhan",
-          "weight": 0.0526
+          "weight": 0.0526,
+          "isRare": true
         }
       ],
       "bench": {
@@ -24217,7 +24254,8 @@
         },
         {
           "sp": "vaporeon",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -24377,15 +24415,15 @@
       "spawns": [
         {
           "sp": "golduck",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "seaking",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "kingler",
-          "weight": 0.1111,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -24415,7 +24453,7 @@
         "kingler"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "tortoise-hunt-aurora",
@@ -24504,21 +24542,21 @@
       "wildDmgMult": 0.082,
       "spawns": [
         {
-          "sp": "farfetchd",
-          "weight": 0.0769,
-          "isRare": true
-        },
-        {
           "sp": "dodrio",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "fearow",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "jigglypuff",
-          "weight": 0.3077
+          "weight": 0.3143
+        },
+        {
+          "sp": "farfetchd",
+          "weight": 0.0571,
+          "isRare": true
         }
       ],
       "bench": {
@@ -24548,7 +24586,7 @@
         "jigglypuff"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "blue-djinn-hunt-neve",
@@ -24569,15 +24607,15 @@
       "spawns": [
         {
           "sp": "golduck",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "seaking",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "vaporeon",
-          "weight": 0.1111,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -24607,7 +24645,7 @@
         "vaporeon"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "tortoise-hunt-neve",
@@ -24627,16 +24665,16 @@
       "wildDmgMult": 0.08195,
       "spawns": [
         {
+          "sp": "starmie",
+          "weight": 0.32
+        },
+        {
           "sp": "kadabra",
-          "weight": 0.3333
+          "weight": 0.34
         },
         {
           "sp": "hypno",
-          "weight": 0.3333
-        },
-        {
-          "sp": "starmie",
-          "weight": 0.3333
+          "weight": 0.34
         }
       ],
       "bench": {
@@ -24665,7 +24703,7 @@
         "starmie"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "swampling-hunt",
@@ -24762,7 +24800,8 @@
         },
         {
           "sp": "farfetchd",
-          "weight": 0.05
+          "weight": 0.05,
+          "isRare": true
         }
       ],
       "bench": {
@@ -24925,19 +24964,20 @@
       "spawns": [
         {
           "sp": "exeggutor",
-          "weight": 0.3077
+          "weight": 0.4386
         },
         {
           "sp": "hypno",
-          "weight": 0.3077
+          "weight": 0.4386
         },
         {
           "sp": "alakazam",
-          "weight": 0.3077
+          "weight": 0.0702,
+          "isRare": true
         },
         {
           "sp": "mr_mime",
-          "weight": 0.0769,
+          "weight": 0.0526,
           "isRare": true
         }
       ],
@@ -24968,7 +25008,7 @@
         "mr_mime"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "brimstone-cave-hunt-folhas",
@@ -24989,23 +25029,23 @@
       "spawns": [
         {
           "sp": "nidoking",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "nidoqueen",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "victreebel",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "lickitung",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "vileplume",
-          "weight": 0.0588,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -25037,7 +25077,7 @@
         "vileplume"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "mutated-human-hunt-funda",
@@ -25121,21 +25161,21 @@
       "wildDmgMult": 0.06613,
       "spawns": [
         {
+          "sp": "jynx",
+          "weight": 0.3143
+        },
+        {
           "sp": "dewgong",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "cloyster",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "lapras",
-          "weight": 0.0769,
+          "weight": 0.0571,
           "isRare": true
-        },
-        {
-          "sp": "jynx",
-          "weight": 0.3077
         }
       ],
       "bench": {
@@ -25165,7 +25205,7 @@
         "jynx"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "giant-spider-hunt-nevoa",
@@ -25243,24 +25283,24 @@
       "wildDmgMult": 0.06453,
       "spawns": [
         {
-          "sp": "golduck",
-          "weight": 0.2353
+          "sp": "tentacruel",
+          "weight": 0.297
         },
         {
-          "sp": "tentacruel",
-          "weight": 0.2353
+          "sp": "golduck",
+          "weight": 0.2475
         },
         {
           "sp": "seaking",
-          "weight": 0.2353
+          "weight": 0.198
         },
         {
           "sp": "gyarados",
-          "weight": 0.2353
+          "weight": 0.198
         },
         {
           "sp": "omanyte",
-          "weight": 0.0588,
+          "weight": 0.0594,
           "isRare": true
         }
       ],
@@ -25292,7 +25332,7 @@
         "omanyte"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "zao-stronghold-hunt-aurora",
@@ -25312,21 +25352,22 @@
       "wildDmgMult": 0.0672,
       "spawns": [
         {
-          "sp": "pidgeot",
-          "weight": 0.0769,
-          "isRare": true
+          "sp": "dodrio",
+          "weight": 0.5
         },
         {
           "sp": "wigglytuff",
-          "weight": 0.3077
-        },
-        {
-          "sp": "dodrio",
-          "weight": 0.3077
+          "weight": 0.36
         },
         {
           "sp": "pidgey",
-          "weight": 0.3077
+          "weight": 0.08,
+          "isRare": true
+        },
+        {
+          "sp": "pidgeot",
+          "weight": 0.06,
+          "isRare": true
         }
       ],
       "bench": {
@@ -25356,7 +25397,7 @@
         "pidgey"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "tortoise-hunt-nevoa",
@@ -25424,7 +25465,7 @@
         "goldeen"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "ice-golem-hunt",
@@ -25503,23 +25544,23 @@
       "spawns": [
         {
           "sp": "gloom",
-          "weight": 0.2353
+          "weight": 0.283
         },
         {
           "sp": "nidorina",
-          "weight": 0.2353
+          "weight": 0.283
         },
         {
           "sp": "chansey",
-          "weight": 0.2353
+          "weight": 0.283
         },
         {
           "sp": "nidoran_f",
-          "weight": 0.2353
+          "weight": 0.0943
         },
         {
           "sp": "weepinbell",
-          "weight": 0.0588,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -25551,7 +25592,7 @@
         "weepinbell"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "blue-djinn-hunt-aurora",
@@ -25572,19 +25613,19 @@
       "spawns": [
         {
           "sp": "ninetales",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "arcanine",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "rapidash",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "weezing",
-          "weight": 0.0769,
+          "weight": 0.0571,
           "isRare": true
         }
       ],
@@ -25615,7 +25656,7 @@
         "weezing"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "scarab-hunt-aurora",
@@ -25636,23 +25677,23 @@
       "spawns": [
         {
           "sp": "caterpie",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "pinsir",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "kangaskhan",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "dragonair",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "beedrill",
-          "weight": 0.0588,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -25684,7 +25725,7 @@
         "beedrill"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "elder-forest-hunt-nevoa",
@@ -25705,19 +25746,20 @@
       "spawns": [
         {
           "sp": "weezing",
-          "weight": 0.3077
+          "weight": 0.4386
         },
         {
           "sp": "nidorino",
-          "weight": 0.3077
+          "weight": 0.4386
         },
         {
           "sp": "nidoran_m",
-          "weight": 0.3077
+          "weight": 0.0702,
+          "isRare": true
         },
         {
           "sp": "muk",
-          "weight": 0.0769,
+          "weight": 0.0526,
           "isRare": true
         }
       ],
@@ -25748,7 +25790,7 @@
         "muk"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "brimstone-cave-hunt-chuva",
@@ -25769,20 +25811,21 @@
       "spawns": [
         {
           "sp": "slowbro",
-          "weight": 0.3077
+          "weight": 0.4386
         },
         {
           "sp": "seadra",
-          "weight": 0.3077
-        },
-        {
-          "sp": "magikarp",
-          "weight": 0.0769,
-          "isRare": true
+          "weight": 0.4386
         },
         {
           "sp": "staryu",
-          "weight": 0.3077
+          "weight": 0.0702,
+          "isRare": true
+        },
+        {
+          "sp": "magikarp",
+          "weight": 0.0526,
+          "isRare": true
         }
       ],
       "bench": {
@@ -25812,7 +25855,7 @@
         "staryu"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "elder-forest-hunt-chuva",
@@ -25833,20 +25876,20 @@
       "spawns": [
         {
           "sp": "hypno",
-          "weight": 0.3077
-        },
-        {
-          "sp": "exeggcute",
-          "weight": 0.3077
-        },
-        {
-          "sp": "exeggutor",
-          "weight": 0.0769,
-          "isRare": true
+          "weight": 0.3774
         },
         {
           "sp": "jynx",
-          "weight": 0.3077
+          "weight": 0.283
+        },
+        {
+          "sp": "exeggcute",
+          "weight": 0.283
+        },
+        {
+          "sp": "exeggutor",
+          "weight": 0.0566,
+          "isRare": true
         }
       ],
       "bench": {
@@ -25876,7 +25919,7 @@
         "jynx"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "gloom-ghost-wolf-hunt-noite",
@@ -25966,23 +26009,23 @@
       "spawns": [
         {
           "sp": "cubone",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "diglett",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "dragonair",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "tauros",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "dugtrio",
-          "weight": 0.0588,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -26014,7 +26057,7 @@
         "dugtrio"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "swampling-hunt-chuva",
@@ -26103,20 +26146,20 @@
       "wildDmgMult": 0.06827,
       "spawns": [
         {
-          "sp": "wigglytuff",
-          "weight": 0.3077
+          "sp": "mr_mime",
+          "weight": 0.3143
         },
         {
-          "sp": "mr_mime",
-          "weight": 0.3077
+          "sp": "wigglytuff",
+          "weight": 0.3143
         },
         {
           "sp": "electabuzz",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "clefairy",
-          "weight": 0.0769,
+          "weight": 0.0571,
           "isRare": true
         }
       ],
@@ -26147,7 +26190,7 @@
         "clefairy"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "drefia-hunt-folhas",
@@ -26168,15 +26211,15 @@
       "spawns": [
         {
           "sp": "cubone",
-          "weight": 0.4444
+          "weight": 0.47
         },
         {
           "sp": "hypno",
-          "weight": 0.4444
+          "weight": 0.47
         },
         {
           "sp": "marowak",
-          "weight": 0.1111,
+          "weight": 0.06,
           "isRare": true
         }
       ],
@@ -26206,7 +26249,7 @@
         "marowak"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "elder-forest-hunt-neve",
@@ -26227,19 +26270,20 @@
       "spawns": [
         {
           "sp": "wigglytuff",
-          "weight": 0.3077
+          "weight": 0.4386
         },
         {
           "sp": "farfetchd",
-          "weight": 0.3077
+          "weight": 0.4386
         },
         {
           "sp": "doduo",
-          "weight": 0.3077
+          "weight": 0.0702,
+          "isRare": true
         },
         {
           "sp": "pidgeot",
-          "weight": 0.0769,
+          "weight": 0.0526,
           "isRare": true
         }
       ],
@@ -26270,7 +26314,7 @@
         "pidgeot"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "elder-forest-hunt-noite",
@@ -26291,19 +26335,19 @@
       "spawns": [
         {
           "sp": "primeape",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "hitmonlee",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "blastoise",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "machamp",
-          "weight": 0.0769,
+          "weight": 0.0571,
           "isRare": true
         }
       ],
@@ -26334,7 +26378,7 @@
         "machamp"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "elder-forest-hunt",
@@ -26424,24 +26468,24 @@
       "spawns": [
         {
           "sp": "oddish",
-          "weight": 0.2353
-        },
-        {
-          "sp": "chansey",
-          "weight": 0.2353
-        },
-        {
-          "sp": "lickitung",
-          "weight": 0.2353
-        },
-        {
-          "sp": "venusaur",
-          "weight": 0.0588,
-          "isRare": true
+          "weight": 0.2358
         },
         {
           "sp": "tangela",
-          "weight": 0.2353
+          "weight": 0.2358
+        },
+        {
+          "sp": "chansey",
+          "weight": 0.2358
+        },
+        {
+          "sp": "lickitung",
+          "weight": 0.2358
+        },
+        {
+          "sp": "venusaur",
+          "weight": 0.0566,
+          "isRare": true
         }
       ],
       "bench": {
@@ -26472,7 +26516,7 @@
         "tangela"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "cyclops-hunt-funda",
@@ -26562,19 +26606,19 @@
       "spawns": [
         {
           "sp": "wigglytuff",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "raichu",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "mr_mime",
-          "weight": 0.3077
+          "weight": 0.3143
         },
         {
           "sp": "clefable",
-          "weight": 0.0769,
+          "weight": 0.0571,
           "isRare": true
         }
       ],
@@ -26605,7 +26649,7 @@
         "clefable"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "brimstone-cave-hunt-noite",
@@ -26626,16 +26670,16 @@
       "spawns": [
         {
           "sp": "rapidash",
-          "weight": 0.4444
-        },
-        {
-          "sp": "gengar",
-          "weight": 0.1111,
-          "isRare": true
+          "weight": 0.4717
         },
         {
           "sp": "arcanine",
-          "weight": 0.4444
+          "weight": 0.4717
+        },
+        {
+          "sp": "gengar",
+          "weight": 0.0566,
+          "isRare": true
         }
       ],
       "bench": {
@@ -26664,7 +26708,7 @@
         "arcanine"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "bog-raider-hunt-chuva",
@@ -26891,15 +26935,15 @@
       "spawns": [
         {
           "sp": "sandslash",
-          "weight": 0.4444
+          "weight": 0.566
         },
         {
           "sp": "persian",
-          "weight": 0.4444
+          "weight": 0.3774
         },
         {
           "sp": "dugtrio",
-          "weight": 0.1111,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -26929,7 +26973,7 @@
         "dugtrio"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "giant-spider-hunt",
@@ -27225,15 +27269,15 @@
       "spawns": [
         {
           "sp": "jynx",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "dewgong",
-          "weight": 0.4444
+          "weight": 0.4717
         },
         {
           "sp": "cloyster",
-          "weight": 0.1111,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -27263,7 +27307,7 @@
         "cloyster"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "amazon-hunt-chuva",
@@ -27353,23 +27397,23 @@
       "spawns": [
         {
           "sp": "wartortle",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "golduck",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "hitmonchan",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "hitmonlee",
-          "weight": 0.2353
+          "weight": 0.2358
         },
         {
           "sp": "kingler",
-          "weight": 0.0588,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -27401,7 +27445,7 @@
         "kingler"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "orc-fortress-hunt",
@@ -27486,23 +27530,24 @@
       "spawns": [
         {
           "sp": "venomoth",
-          "weight": 0.2
+          "weight": 0.2897
         },
         {
           "sp": "pinsir",
-          "weight": 0.2
-        },
-        {
-          "sp": "kakuna",
-          "weight": 0.2
-        },
-        {
-          "sp": "beedrill",
-          "weight": 0.2
+          "weight": 0.2897
         },
         {
           "sp": "kangaskhan",
-          "weight": 0.2
+          "weight": 0.2897
+        },
+        {
+          "sp": "kakuna",
+          "weight": 0.0748
+        },
+        {
+          "sp": "beedrill",
+          "weight": 0.0561,
+          "isRare": true
         }
       ],
       "bench": {
@@ -27533,7 +27578,7 @@
         "kangaskhan"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "bog-raider-hunt-folhas",
@@ -27679,16 +27724,16 @@
       "wildDmgMult": 0.07229,
       "spawns": [
         {
-          "sp": "hypno",
-          "weight": 0.4444
+          "sp": "jynx",
+          "weight": 0.4623
         },
         {
-          "sp": "jynx",
-          "weight": 0.4444
+          "sp": "hypno",
+          "weight": 0.4811
         },
         {
           "sp": "alakazam",
-          "weight": 0.1111,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -27718,7 +27763,7 @@
         "alakazam"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "bog-raider-hunt",
@@ -27922,20 +27967,20 @@
       "wildDmgMult": 0.07147,
       "spawns": [
         {
-          "sp": "ninetales",
-          "weight": 0.3077
+          "sp": "haunter",
+          "weight": 0.3113
         },
         {
-          "sp": "haunter",
-          "weight": 0.3077
+          "sp": "ninetales",
+          "weight": 0.3208
         },
         {
           "sp": "arbok",
-          "weight": 0.3077
+          "weight": 0.3113
         },
         {
           "sp": "gengar",
-          "weight": 0.0769,
+          "weight": 0.0566,
           "isRare": true
         }
       ],
@@ -27966,7 +28011,7 @@
         "gengar"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "tortoise-hunt-chuva",
@@ -30615,15 +30660,16 @@
       "spawns": [
         {
           "sp": "cubone",
-          "weight": 0.3333
+          "weight": 0.47
         },
         {
           "sp": "hypno",
-          "weight": 0.3333
+          "weight": 0.47
         },
         {
           "sp": "marowak",
-          "weight": 0.3333
+          "weight": 0.06,
+          "isRare": true
         }
       ],
       "bench": {
@@ -30652,7 +30698,7 @@
         "marowak"
       ],
       "spawnVerified": true,
-      "hasWeights": false
+      "hasWeights": true
     },
     {
       "id": "burster-spectre-hunt",
@@ -32374,6 +32420,6 @@
       "hasWeights": false
     }
   ],
-  "dbVersion": "v0.57-huntdex-synced",
-  "syncedAt": "2026-12-31T21:14:45.278Z"
+  "dbVersion": "v0.57-live-weighted",
+  "syncedAt": "2026-12-31T21:48:58.645Z"
 }

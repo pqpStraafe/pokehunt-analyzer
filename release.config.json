@@ -3,9 +3,9 @@
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
   "minBridgeVersion": "3.5.0",
   "changelog": [
-    "Motor v4.0.0 — Paridade Matemática V0.57: simulação determinística de 480 bandos golpe-a-golpe, sigmoide exata de volta vazia (60–73 s), degrau de velocidade quantizado de 50 ms, defesa Física vs Especial separada, otimizador automático da ordem dos golpes (incl. 'só quando sobrar 1 selvagem') e busca global multi-semente + 8 passadas no banco!",
-    "Dados Oficiais V0.57 + 23 Mapas Reais Medidos: spawns verificados em todas as 239 caçadas (incluindo proporções exatas e raros 0,25×), 15 mapas medidos diretamente em jogo + 8 mapas endgame calibrados com 34h+ de sessões reais (Sevault Canyon Entrance, Mt. Moon B2F Fundo, Berry Forest, Drefia, etc.)!",
-    "Reforços & Próximo Ponto da Árvore na aba Caçar: mostra em milissegundos as 5 melhores capturas/evoluções (+% XP/h e onde pegar!) e o ganho marginal exato de cada nó da Árvore na sua caçada atual!",
-    "Novas ferramentas 100% Grátis: Rotas de Progressão (Nv → Nv até o 100 com 'Já tem / Só evoluir / Falta pegar', ganho de preparação e diferença de Tier B/A/S), Tier List No Banco por Valor de Shapley, Nota 0–10 em 4 pilares exatos e Planejador de Bestiário V0.57 (melhor caçada sem largar XP, tonto %, Tier A/S/Shiny por hora, fila em PokeGold e 'Quase lá') — 100% somente leitura!"
+    "Interface v4.1.0 (Dark & Light Mode): tema claro/escuro com 1 clique, cabeçalho estilo Pokédex com badge de versão visível, barra de telemetria ao vivo aprimorada, layout desktop 2 colunas com ranking lateral Top-12 ao vivo, cards Bento táteis e fim da poluição de badges!",
+    "Alerta Inteligente de Ordem de Golpes: simula a ordem real dos golpes do seu titular contra a ordem ótima e alerta na hora quanto XP/h está se perdendo (ex.: Magneton com Tri Attack primeiro perde −58,5 mil XP/h / −25%!) já mostrando a ordem exata 1→5 na tela!",
+    "113 Pesos Oficiais de Spawn do Servidor + Correções de Precisão: sincronizados diretamente do cliente ao vivo do PokéHunt (ex.: Sevault Canyon Entrance na chuva com pesos reais 44%/44%/7%/5%), correção da colisão de cache de spawns, proteção dos nomes em PT-BR no S2C 42 e badge de 'Passo lento' agora calcula a penalidade real do seu nível!",
+    "Calibração Automática Blindada (v4): limpa calibrações antigas da v3.6.0, exige ≥ 5 min, ≥ 80 abates e golpes ajustados antes de auto-calibrar o mapa, e sinaliza sessões < 3 min como 'estabilizando' — 100% grátis e somente leitura!"
   ]
 }

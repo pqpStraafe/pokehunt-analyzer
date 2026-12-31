@@ -397,6 +397,7 @@ export interface HuntAnalysis {
   calibratedRatio?: number;
   calibratedSource?: "auto" | "manual";
   walkStepActive?: boolean;
+  walkStepPenaltyPct?: number;
   walkSecBetweenPacks?: number;
   lapTimeSec?: number;
   respawnSec?: number;
@@ -407,6 +408,8 @@ export interface HuntAnalysis {
   packsPerLap?: number;
   bossSecPerSpawn?: number;
   bossKillRate?: number;
+  moveOrderLossXpPerHour?: number;
+  moveOrderLossPct?: number;
   wildLevelRange: [number, number];
   levelDelta: number;
   synergy: TeamSynergySummary;

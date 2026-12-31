@@ -836,17 +836,17 @@ export const HuntView: React.FC<Props> = ({
     <div className="space-y-4">
       {/* P2: LIVE SESSION REALITY CHECK, 6-MON STRIP, WALL-CLOCK ETA & "VER O MEU DE AGORA" */}
       {sess && (
-        <div className="space-y-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs shadow-2xs">
+        <div className="live-visor space-y-2 rounded-2xl px-4 py-3 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
               <span className="inline-flex items-center gap-1.5 font-extrabold text-slate-900">
                 <Activity className="h-3.5 w-3.5 text-emerald-600" />
-                {sessMins} min
+                <span className="num">{sessMins} min</span>
                 {activePartyLeadMon ? `, com ${formatMonLabel(activePartyLeadMon)} em campo` : ""}
               </span>
 
               {player.party.length > 0 && (
-                <span className="inline-flex items-center gap-0.5 rounded-lg bg-slate-100 px-1.5 py-0.5">
+                <span className="inline-flex items-center gap-0.5 rounded-lg bg-white/80 px-1.5 py-0.5 ring-1 ring-emerald-500/20">
                   {player.party.slice(0, 6).map((pm) => (
                     <img
                       key={pm.uid}
@@ -861,13 +861,21 @@ export const HuntView: React.FC<Props> = ({
                 </span>
               )}
 
-              <span className="inline-flex items-center gap-1.5 text-slate-600">
+              <span className="inline-flex items-center gap-1.5 text-slate-700">
                 <span>
                   {sess.isTrainerXp === false ? "Real (Poke):" : "Real:"}{" "}
-                  <strong className="text-slate-950">
+                  <strong className="num text-slate-950">
                     {formatXpCompact(sess.trainerXpPerHour)}/h
                   </strong>
                 </span>
+                {sessMins < 3 && (
+                  <span
+                    title="Os primeiros 1–2 minutos incluem a caminhada inicial e sorte de chefes/alfas — a média real estabiliza depois de 3 a 5 min."
+                    className="rounded-md bg-amber-100 px-1.5 py-0.5 text-[10px] font-bold text-amber-900"
+                  >
+                    estabilizando (&lt;3 min)
+                  </span>
+                )}
                 <MiniSparkline points={sessionHistory} />
               </span>
 
@@ -891,7 +899,7 @@ export const HuntView: React.FC<Props> = ({
                           ? `Escala da conta vs tabela oficial: ${formatDec(player.xphTabelaRatio, 2)}×`
                           : "Diferença entre a medição real e o simulador"
                       }
-                      className={`rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
+                      className={`num rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
                         good ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
                       }`}
                     >
@@ -902,17 +910,15 @@ export const HuntView: React.FC<Props> = ({
                 })()}
 
               <span
-                className={
-                  sess.profitPerHour < 0
-                    ? "font-bold text-rose-600"
-                    : "font-bold text-emerald-700"
-                }
+                className={`num font-bold ${
+                  sess.profitPerHour < 0 ? "text-rose-600" : "text-emerald-700"
+                }`}
               >
                 Lucro: {sess.profitPerHour >= 0 ? "+" : ""}
                 {formatXpCompact(sess.profitPerHour)} PG/h
               </span>
 
-              <span className="text-slate-600">
+              <span className="num text-slate-700">
                 Abates: <strong>{formatInt(sess.kills)}</strong>
                 {sess.shiny > 0 && (
                   <span className="ml-1 font-extrabold text-amber-600">· ✦{sess.shiny}</span>
@@ -920,12 +926,12 @@ export const HuntView: React.FC<Props> = ({
               </span>
 
               {sess.throws > 0 && sess.catchRatePct !== undefined && (
-                <span className="text-slate-600">
+                <span className="num text-slate-700">
                   Captura: <strong>{sess.catchRatePct}%</strong> ({sess.caught}/{sess.throws})
                 </span>
               )}
 
-              <span className={sess.faints > 0 ? "font-bold text-rose-600" : "text-slate-600"}>
+              <span className={`num ${sess.faints > 0 ? "font-bold text-rose-600" : "text-slate-700"}`}>
                 Desmaios: <strong>{sess.faints}</strong>
               </span>
             </div>
@@ -1163,287 +1169,324 @@ export const HuntView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* MAIN HERO WHITE CONTAINER CARD */}
-      <section
-        className={`rounded-2xl border border-slate-200/90 bg-white shadow-xs ${
-          docked ? "p-4" : "p-5 sm:p-6"
-        }`}
+      {/* TWO-COLUMN DESKTOP WORKSPACE: MAIN STAGE + STICKY TOP-12 HUNTS SIDEBAR */}
+      <div
+        className={
+          !docked
+            ? "grid grid-cols-1 gap-5 xl:grid-cols-[minmax(0,1fr)_305px] xl:items-start"
+            : "space-y-4"
+        }
       >
-        {/* Top Row */}
-        <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-            <div className="flex flex-wrap items-center gap-2">
-              <h1
-                className={`font-extrabold tracking-tight text-slate-950 ${
-                  docked ? "text-xl" : "text-2xl sm:text-3xl"
-                }`}
-              >
-                {hunt.name}
-              </h1>
-              {forecast.isBestNow && !viewingCurrentSetup && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-xs font-bold text-emerald-800">
-                  <Sparkles className="h-3 w-3" />
-                  Melhor agora
-                </span>
-              )}
-              {activeAnalysis.calibratedMinutes ? (
-                <span
-                  title="Caminho deste mapa calibrado localmente pelas suas sessões reais — vale pra todos os times!"
-                  className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2.5 py-0.5 text-xs font-bold text-teal-800"
-                >
-                  ✓ Calibrada ({activeAnalysis.calibratedMinutes}m · {activeAnalysis.calibratedSource === "manual" ? "manual" : "auto"})
-                </span>
-              ) : activeAnalysis.mapSource === "crowd" ? (
-                <span
-                  title={`Mapa calibrado com ${activeAnalysis.crowdSessions ?? 1} sessões reais V0.57 (${activeAnalysis.crowdMinutes ?? 0} min · ~${activeAnalysis.packsPerLap ?? 7} bandos/volta)`}
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200"
-                >
-                  ✓ Medida ({activeAnalysis.crowdSessions} sessões · {activeAnalysis.crowdMinutes}m)
-                </span>
-              ) : isHuntMeasuredInGame(hunt.id) ? (
-                <span
-                  title={`Tempo real entre bandos medido em jogo na V0.57 (${activeAnalysis.packsPerLap ?? 7} bandos/volta · respawn ${activeAnalysis.respawnSec ?? 67}s)`}
-                  className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-xs font-bold text-emerald-700 ring-1 ring-emerald-200"
-                >
-                  ✓ Medida no jogo
-                </span>
-              ) : null}
-              {activeAnalysis.walkStepActive === true ? (
-                <span
-                  title="Degrau de velocidade ativo (≥3%): seu treinador já anda no passo rápido entre bandos!"
-                  className="inline-flex items-center gap-1 rounded-full bg-sky-50 px-2.5 py-0.5 text-xs font-bold text-sky-800 ring-1 ring-sky-200"
-                >
-                  👟 Passo rápido
-                </span>
-              ) : activeAnalysis.walkStepActive === false ? (
-                <span
-                  title="Sem 3–4% de velocidade o treinador anda 21% mais devagar entre bandos! Coloque 1 Arcanine/Dodrio/Pidgeot/Dugtrio ou 2 Voador/Normal no banco."
-                  className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-xs font-bold text-amber-800 ring-1 ring-amber-200"
-                >
-                  🐢 Passo lento (+21% caminhada)
-                </span>
-              ) : null}
-              {activeAnalysis.lockedByBadge && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
-                  🔒 Trancada: vença {activeAnalysis.lockedByBadge.leader} ({activeAnalysis.lockedByBadge.city})
-                </span>
-              )}
-              {activeAnalysis.respawnCapped && (
-                <span
-                  title={`Seu titular completa a volta em ~${activeAnalysis.lapTimeSec ?? "?"}s vs respawn ${activeAnalysis.respawnSec ?? 67}s (${activeAnalysis.emptyLapPct ?? 0}% de voltas vazias) — mais dano pode não render mais XP; priorize XP/Veloz no banco!`}
-                  className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2.5 py-0.5 text-xs font-bold text-violet-800"
-                >
-                  ⚡ Sobra dano{activeAnalysis.emptyLapPct ? ` (${Math.round(activeAnalysis.emptyLapPct)}% volta vazia)` : ""}
-                </span>
-              )}
-              <span className="rounded-full bg-slate-100 px-2.5 py-0.5 text-xs font-bold text-slate-700">
-                ⚔ {formatInt(activeAnalysis.teamForce)} força
-              </span>
-              {activeAnalysis.weaknessSummary.isSuperEffective ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-bold text-blue-800">
-                  ⚡ 2× Super Efetivo (
-                  {TYPE_PT[activeAnalysis.weaknessSummary.leadBestMoveType] ??
-                    activeAnalysis.weaknessSummary.leadBestMoveType}
-                  )
-                </span>
-              ) : activeAnalysis.weaknessSummary.isPartialSuperEffective ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-xs font-bold text-sky-800">
-                  ⚡ Parcial {formatDec(activeAnalysis.weaknessSummary.leadBestMult)}× (
-                  {TYPE_PT[activeAnalysis.weaknessSummary.leadBestMoveType] ??
-                    activeAnalysis.weaknessSummary.leadBestMoveType}
-                  )
-                </span>
-              ) : activeAnalysis.weaknessSummary.leadBestMult < 0.9 ? (
-                <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-xs font-bold text-rose-800">
-                  ⚠️ Resistido ({formatDec(activeAnalysis.weaknessSummary.leadBestMult)}×)
-                </span>
-              ) : null}
-            </div>
-            <p className="mt-1 text-xs text-slate-600 sm:text-sm">
-              Nível {hunt.listLv} na lista do jogo, {hunt.calcLv} nas contas dele, {deltaText}.{" "}
-              {packText}, do nível {activeAnalysis.wildLevelRange[0]} ao{" "}
-              {activeAnalysis.wildLevelRange[1]}.
-            </p>
-            {activeAnalysis.weaknessSummary.weakTypes.length > 0 && (
-              <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
-                <span className="font-bold text-slate-500">Fraquezas da fase (2×):</span>
-                {activeAnalysis.weaknessSummary.weakTypes.slice(0, 5).map((t) => {
-                  const th = getTypeTheme(t);
-                  return (
-                    <span
-                      key={t}
-                      style={{ backgroundColor: th.badgeBg, color: th.badgeText }}
-                      className="rounded-md px-2 py-0.5 font-extrabold"
-                    >
-                      {TYPE_PT[t] ?? t}
+        <div className="min-w-0 space-y-4">
+          {/* MAIN HERO CONTAINER CARD */}
+          <section
+            className={`rounded-2xl border border-slate-200/90 bg-white shadow-sm ${
+              docked ? "p-4" : "p-5 sm:p-6"
+            }`}
+          >
+            {/* Clean Top Row — Zero Badge Soup */}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="min-w-0 flex-1">
+                <div className="flex flex-wrap items-center gap-2">
+                  <h1
+                    className={`font-black tracking-tight text-slate-950 ${
+                      docked ? "text-xl" : "text-2xl sm:text-[28px] leading-tight"
+                    }`}
+                  >
+                    {hunt.name}
+                  </h1>
+                  {forecast.isBestNow && !viewingCurrentSetup && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-extrabold text-emerald-800">
+                      <Sparkles className="h-3 w-3" />
+                      Melhor agora
                     </span>
-                  );
-                })}
-              </div>
-            )}
-          </div>
+                  )}
+                  {activeAnalysis.calibratedMinutes ? (
+                    <span
+                      title="Caminho deste mapa calibrado localmente pelas suas sessões reais — vale pra todos os times!"
+                      className="inline-flex items-center gap-1 rounded-full bg-teal-100 px-2.5 py-0.5 text-[11px] font-bold text-teal-800"
+                    >
+                      ✓ Calibrada ({activeAnalysis.calibratedMinutes}m)
+                    </span>
+                  ) : activeAnalysis.mapSource === "crowd" ? (
+                    <span
+                      title={`Mapa calibrado com ${activeAnalysis.crowdSessions ?? 1} sessões reais V0.57 (${activeAnalysis.crowdMinutes ?? 0} min · ~${activeAnalysis.packsPerLap ?? 7} bandos/volta)`}
+                      className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200"
+                    >
+                      ✓ Medida ({activeAnalysis.crowdSessions} sessões)
+                    </span>
+                  ) : isHuntMeasuredInGame(hunt.id) ? (
+                    <span
+                      title={`Tempo real entre bandos medido em jogo na V0.57 (${activeAnalysis.packsPerLap ?? 7} bandos/volta · respawn ${activeAnalysis.respawnSec ?? 67}s)`}
+                      className="inline-flex items-center gap-1 rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700 ring-1 ring-emerald-200"
+                    >
+                      ✓ Medida no jogo
+                    </span>
+                  ) : null}
+                  {activeAnalysis.lockedByBadge && (
+                    <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-900">
+                      🔒 {activeAnalysis.lockedByBadge.leader} ({activeAnalysis.lockedByBadge.city})
+                    </span>
+                  )}
+                  {activeAnalysis.respawnCapped && (
+                    <span
+                      title={`Seu titular completa a volta em ~${activeAnalysis.lapTimeSec ?? "?"}s vs respawn ${activeAnalysis.respawnSec ?? 67}s (${activeAnalysis.emptyLapPct ?? 0}% de voltas vazias) — mais dano pode não render mais XP; priorize XP/Veloz no banco!`}
+                      className="inline-flex items-center gap-1 rounded-full bg-violet-100 px-2.5 py-0.5 text-[11px] font-bold text-violet-800"
+                    >
+                      ⚡ Sobra dano{activeAnalysis.emptyLapPct ? ` (${Math.round(activeAnalysis.emptyLapPct)}% vazia)` : ""}
+                    </span>
+                  )}
+                  {activeAnalysis.walkStepActive === false &&
+                    (activeAnalysis.walkStepPenaltyPct ?? 0) >= 6 && (
+                      <span
+                        title={`Sem bônus de velocidade no banco, no Nv ${player.trainerLevel} o treinador anda ${activeAnalysis.walkStepPenaltyPct}% mais devagar entre bandos. Coloque 1 Arcanine/Dodrio/Pidgeot/Dugtrio ou 2 Voador/Normal no banco.`}
+                        className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2.5 py-0.5 text-[11px] font-bold text-amber-800 ring-1 ring-amber-200"
+                      >
+                        🐢 Passo lento (+{activeAnalysis.walkStepPenaltyPct}% caminhada)
+                      </span>
+                    )}
+                </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {GOAL_LABELS.map((g) => (
-              <button
-                key={g.id}
-                onClick={() => onGoalChange(g.id)}
-                className={`rounded-full px-2.5 py-1 text-xs font-semibold transition ${
-                  goal === g.id
-                    ? "bg-slate-900 text-white"
-                    : "bg-slate-100 text-slate-600 hover:bg-slate-200"
-                }`}
-              >
-                {g.label}
-              </button>
-            ))}
+                <p className="mt-1 text-xs text-slate-600 sm:text-[13px]">
+                  Nv <strong className="num text-slate-800">{hunt.listLv}</strong> na lista
+                  {hunt.calcLv !== hunt.listLv ? (
+                    <> (<span className="num">{hunt.calcLv}</span> nas contas)</>
+                  ) : null}
+                  {" · "}{deltaText}{" · "}{packText} (Nv <span className="num">{activeAnalysis.wildLevelRange[0]}–{activeAnalysis.wildLevelRange[1]}</span>)
+                  {" · "}
+                  <span className="num font-semibold text-slate-700">
+                    ⚔ {formatInt(activeAnalysis.teamForce)} força
+                  </span>
+                </p>
 
-            <button
-              onClick={() =>
-                onBenchPolicyChange(benchPolicy === "max_xp" ? "high_level" : "max_xp")
-              }
-              title="No PokéHunt, Pokémon no banco nunca apanham e dão 100% da passiva/sinergia em qualquer nível! Só use 'Nv Alto' se quiser reservas prontos para Auto-Switch."
-              className={`rounded-full border px-2.5 py-1 text-xs font-bold transition ${
-                benchPolicy === "max_xp"
-                  ? "border-blue-300 bg-blue-50 text-blue-700"
-                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              {benchPolicy === "max_xp" ? `Banco: Máx XP (Sinergia) ▾` : `Banco: Só Nv Alto ▾`}
-            </button>
-          </div>
-        </div>
-
-        {/* Hunt Switcher + Lead Lock ("Caçar com Pokémon escolhido") Row */}
-        <div className="mt-3.5 flex flex-wrap items-center gap-2">
-          <button
-            onClick={() => setBrowsingList(true)}
-            className="rounded-lg border border-slate-300 bg-white px-3.5 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
-          >
-            Ver as outras caçadas ({analyses.length})
-          </button>
-
-          <button
-            type="button"
-            onClick={openCalibrateModal}
-            title="Copie tempo, abates e XP/h de ~10 min nesta caçada para ensinar o caminho exato deste mapa — vale pra qualquer time!"
-            className="inline-flex items-center gap-1 rounded-lg border border-teal-300 bg-teal-50/70 px-3 py-1.5 text-xs font-bold text-teal-900 transition hover:bg-teal-100"
-          >
-            <SlidersHorizontal className="h-3.5 w-3.5" />
-            Acertar com o jogo
-          </button>
-
-          {currentSetupAnalysis && !sess && (
-            <button
-              type="button"
-              onClick={() => setViewingCurrentSetup((v) => !v)}
-              className={`inline-flex items-center gap-1 rounded-lg border px-3 py-1.5 text-xs font-bold transition ${
-                viewingCurrentSetup
-                  ? "border-blue-500 bg-blue-600 text-white hover:bg-blue-700"
-                  : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
-              }`}
-            >
-              <Eye className="h-3.5 w-3.5" />
-              {viewingCurrentSetup ? "Voltar p/ #1" : "Ver o meu de agora"}
-            </button>
-          )}
-
-          {/* Lead Lock Selector: analyze any Pokémon from Time or PC without having to equip it first! */}
-          {onPinLead && (
-            <div className="inline-flex flex-wrap items-center gap-1.5">
-              <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700">
-                {pinnedLeadUid != null ? (
-                  <Lock className="h-3.5 w-3.5 text-blue-600" />
-                ) : (
-                  <Sparkles className="h-3.5 w-3.5 text-blue-600" />
+                {activeAnalysis.weaknessSummary.weakTypes.length > 0 && (
+                  <div className="mt-2 flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="font-bold text-slate-500">Fraquezas (2×):</span>
+                    {activeAnalysis.weaknessSummary.weakTypes.slice(0, 5).map((t) => {
+                      const th = getTypeTheme(t);
+                      return (
+                        <span
+                          key={t}
+                          style={{ backgroundColor: th.badgeBg, color: th.badgeText }}
+                          className="rounded-md px-2 py-0.5 font-extrabold"
+                        >
+                          {TYPE_PT[t] ?? t}
+                        </span>
+                      );
+                    })}
+                  </div>
                 )}
-                <span className="text-[11px] font-semibold text-slate-500">Em campo:</span>
-                <select
-                  aria-label="Escolher Pokémon em campo para analisar"
-                  value={pinnedLeadUid ?? "auto"}
-                  onChange={(e) => {
-                    const val = e.target.value;
-                    setViewingCurrentSetup(false);
-                    onPinLead(val === "auto" ? null : Number(val));
-                  }}
-                  className="max-w-[190px] bg-transparent text-xs font-bold text-slate-900 outline-none"
-                >
-                  <option value="auto">Automático (Melhor da conta)</option>
-                  {leadPickerOptions.partyList.length > 0 && (
-                    <optgroup label="Seu Time atual">
-                      {leadPickerOptions.partyList.map((m) => (
-                        <option key={m.uid} value={m.uid}>
-                          {m.uid === player.activeUid ? "★ " : ""}
-                          {formatMonLabel(m)} · Nv {m.lv} {tierOf(m)}
-                          {(m.fu ?? 0) > 0 ? ` +${m.fu}` : ""}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                  {leadPickerOptions.bestBox.length > 0 && (
-                    <optgroup label="Seu PC (não precisa equipar)">
-                      {leadPickerOptions.bestBox.map((m) => (
-                        <option key={m.uid} value={m.uid}>
-                          {formatMonLabel(m)} · Nv {m.lv} {tierOf(m)}
-                          {(m.fu ?? 0) > 0 ? ` +${m.fu}` : ""}
-                        </option>
-                      ))}
-                    </optgroup>
-                  )}
-                </select>
-              </label>
+              </div>
 
-              {leadPickerOptions.activeMon && pinnedLeadUid !== leadPickerOptions.activeMon.uid && (
-                <button
-                  onClick={() => {
-                    setViewingCurrentSetup(false);
-                    onPinLead(leadPickerOptions.activeMon!.uid);
-                  }}
-                  title="Fixar o Pokémon que está em campo no jogo agora para ver a melhor caçada e banco pra ele"
-                  className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-bold text-blue-700 transition hover:bg-blue-100"
-                >
-                  Testar meu titular ({formatMonLabel(leadPickerOptions.activeMon)})
-                </button>
-              )}
-            </div>
-          )}
+              {/* Objective + Bench Policy Segmented Controls */}
+              <div className="flex flex-wrap items-center gap-1.5">
+                <div className="inline-flex flex-wrap items-center gap-0.5 rounded-xl bg-slate-100 p-0.5">
+                  {GOAL_LABELS.map((g) => (
+                    <button
+                      key={g.id}
+                      onClick={() => onGoalChange(g.id)}
+                      className={`rounded-lg px-2.5 py-1 text-[11px] font-bold transition ${
+                        goal === g.id
+                          ? "bg-slate-900 text-white shadow-2xs"
+                          : "text-slate-600 hover:text-slate-900"
+                      }`}
+                    >
+                      {g.label}
+                    </button>
+                  ))}
+                </div>
 
-          <div className="flex flex-wrap items-center gap-1.5">
-            {player.currentHuntId &&
-              HUNT_MAP.has(player.currentHuntId) &&
-              !analyses.slice(0, 4).some((a) => a.hunt.id === player.currentHuntId) && (
                 <button
-                  onClick={() => {
-                    setViewingCurrentSetup(false);
-                    onSelectHunt(player.currentHuntId!);
-                  }}
-                  className={`rounded-lg px-2.5 py-1.5 text-xs font-bold transition ${
-                    !viewingCurrentSetup && hunt.id === player.currentHuntId
-                      ? "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300"
-                      : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                  onClick={() =>
+                    onBenchPolicyChange(benchPolicy === "max_xp" ? "high_level" : "max_xp")
+                  }
+                  title="No PokéHunt, Pokémon no banco nunca apanham e dão 100% da passiva/sinergia em qualquer nível! Só use 'Nv Alto' se quiser reservas prontos para Auto-Switch."
+                  className={`rounded-xl border px-2.5 py-1 text-[11px] font-bold transition ${
+                    benchPolicy === "max_xp"
+                      ? "border-blue-300 bg-blue-50 text-blue-700"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
                   }`}
                 >
-                  📍 Minha caçada ({currentHuntName})
+                  {benchPolicy === "max_xp" ? `Banco: Máx XP ▾` : `Banco: Só Nv Alto ▾`}
+                </button>
+              </div>
+            </div>
+
+            {/* Clean Unified Control Toolbar */}
+            <div className="mt-3.5 flex flex-wrap items-center gap-2 border-t border-slate-100 pt-3">
+              {/* Lead Lock Selector: analyze any Pokémon from Time or PC without having to equip it first! */}
+              {onPinLead && (
+                <div className="inline-flex flex-wrap items-center gap-1.5">
+                  <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-2.5 py-1 text-xs font-bold text-slate-700">
+                    {pinnedLeadUid != null ? (
+                      <Lock className="h-3.5 w-3.5 text-blue-600" />
+                    ) : (
+                      <Sparkles className="h-3.5 w-3.5 text-blue-600" />
+                    )}
+                    <span className="text-[11px] font-semibold text-slate-500">Em campo:</span>
+                    <select
+                      aria-label="Escolher Pokémon em campo para analisar"
+                      value={pinnedLeadUid ?? "auto"}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setViewingCurrentSetup(false);
+                        onPinLead(val === "auto" ? null : Number(val));
+                      }}
+                      className="max-w-[185px] bg-transparent text-xs font-bold text-slate-900 outline-none"
+                    >
+                      <option value="auto">Automático (Melhor da conta)</option>
+                      {leadPickerOptions.partyList.length > 0 && (
+                        <optgroup label="Seu Time atual">
+                          {leadPickerOptions.partyList.map((m) => (
+                            <option key={m.uid} value={m.uid}>
+                              {m.uid === player.activeUid ? "★ " : ""}
+                              {formatMonLabel(m)} · Nv {m.lv} {tierOf(m)}
+                              {(m.fu ?? 0) > 0 ? ` +${m.fu}` : ""}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                      {leadPickerOptions.bestBox.length > 0 && (
+                        <optgroup label="Seu PC (não precisa equipar)">
+                          {leadPickerOptions.bestBox.map((m) => (
+                            <option key={m.uid} value={m.uid}>
+                              {formatMonLabel(m)} · Nv {m.lv} {tierOf(m)}
+                              {(m.fu ?? 0) > 0 ? ` +${m.fu}` : ""}
+                            </option>
+                          ))}
+                        </optgroup>
+                      )}
+                    </select>
+                  </label>
+
+                  {leadPickerOptions.activeMon && pinnedLeadUid !== leadPickerOptions.activeMon.uid && (
+                    <button
+                      onClick={() => {
+                        setViewingCurrentSetup(false);
+                        onPinLead(leadPickerOptions.activeMon!.uid);
+                      }}
+                      title="Fixar o Pokémon que está em campo no jogo agora para ver a melhor caçada e banco pra ele"
+                      className="rounded-xl border border-blue-200 bg-blue-50 px-2.5 py-1.5 text-[11px] font-bold text-blue-700 transition hover:bg-blue-100"
+                    >
+                      Testar {formatMonLabel(leadPickerOptions.activeMon)}
+                    </button>
+                  )}
+                </div>
+              )}
+
+              <button
+                type="button"
+                onClick={openCalibrateModal}
+                title="Copie tempo, abates e XP/h de ~10 min nesta caçada para ensinar o caminho exato deste mapa — vale pra qualquer time!"
+                className="inline-flex items-center gap-1 rounded-xl border border-teal-300 bg-teal-50/70 px-3 py-1.5 text-xs font-bold text-teal-900 transition hover:bg-teal-100"
+              >
+                <SlidersHorizontal className="h-3.5 w-3.5" />
+                Acertar com o jogo
+              </button>
+
+              {currentSetupAnalysis && !sess && (
+                <button
+                  type="button"
+                  onClick={() => setViewingCurrentSetup((v) => !v)}
+                  className={`inline-flex items-center gap-1 rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                    viewingCurrentSetup
+                      ? "border-blue-500 bg-blue-600 text-white hover:bg-blue-700"
+                      : "border-slate-300 bg-white text-slate-700 hover:bg-slate-50"
+                  }`}
+                >
+                  <Eye className="h-3.5 w-3.5" />
+                  {viewingCurrentSetup ? "Voltar p/ #1" : "Ver o meu de agora"}
                 </button>
               )}
-            {analyses.slice(0, 4).map((item, i) => (
+
+              {/* Compact hunt switcher on mobile/tablet/docked (on xl desktop, the right sidebar displays Top-12!) */}
               <button
-                key={item.hunt.id}
-                onClick={() => {
-                  setViewingCurrentSetup(false);
-                  onSelectHunt(item.hunt.id);
-                }}
-                className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
-                  !viewingCurrentSetup && item.hunt.id === hunt.id
-                    ? "bg-blue-50 text-blue-700 ring-1 ring-blue-200"
-                    : "bg-slate-100/80 text-slate-600 hover:bg-slate-200/70"
+                onClick={() => setBrowsingList(true)}
+                className={`rounded-xl border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50 ${
+                  !docked ? "xl:hidden" : ""
                 }`}
               >
-                #{i + 1} {item.hunt.name}
+                Outras caçadas ({analyses.length})
               </button>
-            ))}
-          </div>
-        </div>
+
+              <div className={`flex flex-wrap items-center gap-1.5 ${!docked ? "xl:hidden" : ""}`}>
+                {player.currentHuntId &&
+                  HUNT_MAP.has(player.currentHuntId) &&
+                  !analyses.slice(0, 4).some((a) => a.hunt.id === player.currentHuntId) && (
+                    <button
+                      onClick={() => {
+                        setViewingCurrentSetup(false);
+                        onSelectHunt(player.currentHuntId!);
+                      }}
+                      className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                        !viewingCurrentSetup && hunt.id === player.currentHuntId
+                          ? "bg-emerald-100 text-emerald-800 ring-1 ring-emerald-300"
+                          : "bg-emerald-50 text-emerald-700 hover:bg-emerald-100"
+                      }`}
+                    >
+                      📍 {currentHuntName}
+                    </button>
+                  )}
+                {analyses.slice(0, 4).map((item, i) => (
+                  <button
+                    key={item.hunt.id}
+                    onClick={() => {
+                      setViewingCurrentSetup(false);
+                      onSelectHunt(item.hunt.id);
+                    }}
+                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition ${
+                      !viewingCurrentSetup && item.hunt.id === hunt.id
+                        ? "bg-blue-50 text-blue-700 ring-1 ring-blue-200"
+                        : "bg-slate-100/80 text-slate-600 hover:bg-slate-200/70"
+                    }`}
+                  >
+                    #{i + 1} {item.hunt.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* HIGH-VISIBILITY MOVE-ORDER LOSS WARNING BANNER */}
+            {(activeAnalysis.moveOrderLossXpPerHour ?? 0) >= 3000 &&
+              moveRecommendations.length > 0 && (
+                <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5 rounded-xl border border-amber-300 bg-amber-50/90 px-4 py-3 text-xs text-amber-950">
+                  <div className="flex items-start gap-2.5">
+                    <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
+                    <div>
+                      <div className="font-extrabold">
+                        Ordem dos golpes do {leadSpecies.name} está te custando{" "}
+                        <span className="num text-rose-700">
+                          −{formatXpCompact(activeAnalysis.moveOrderLossXpPerHour ?? 0)}/h (−
+                          {activeAnalysis.moveOrderLossPct ?? 0}%)
+                        </span>
+                        !
+                      </div>
+                      <div className="mt-1 text-[11px] font-semibold leading-snug text-amber-900">
+                        Coloque nesta ordem na barra do jogo:{" "}
+                        <span className="font-extrabold">
+                          {moveRecommendations
+                            .map((r) => {
+                              const tag = r.suggestedRule.off
+                                ? " (DESLIGAR)"
+                                : r.suggestedRule.se?.some((c) => c.se === "alvos" && c.v <= 1)
+                                  ? " (só 1 alvo)"
+                                  : "";
+                              return `${r.priority}. ${r.move.en}${tag}`;
+                            })
+                            .join(" → ")}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setFooterTab("moves")}
+                    className="shrink-0 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-extrabold text-white shadow-2xs transition hover:bg-amber-700"
+                  >
+                    Ver Golpes ↓
+                  </button>
+                </div>
+              )}
 
         {/* Pinned Lead Active Banner */}
         {pinnedLeadUid != null && onPinLead && (
@@ -1521,23 +1564,23 @@ export const HuntView: React.FC<Props> = ({
 
         {/* Big KPI Strip */}
         <div
-          className={`grid grid-cols-2 gap-4 sm:grid-cols-4 sm:items-end ${
-            docked ? "mt-4" : "mt-6 gap-5"
+          className={`grid grid-cols-2 gap-4 rounded-xl border border-slate-200/80 bg-slate-50/70 px-4 py-3.5 sm:grid-cols-4 sm:items-end ${
+            docked ? "mt-4" : "mt-5 gap-5"
           }`}
         >
           <div className="col-span-2 sm:col-span-1">
             <div
-              className={`font-extrabold tracking-tight text-slate-950 ${
-                docked ? "text-2xl" : "text-3xl"
+              className={`num font-black tracking-tight text-slate-950 ${
+                docked ? "text-2xl" : "text-3xl sm:text-[32px] leading-none"
               }`}
             >
               ≈ {formatXpCompact(activeAnalysis.trainerXpPerHour)}
             </div>
-            <div className="mt-0.5 text-xs font-medium text-slate-500">
+            <div className="mt-1 text-xs font-medium text-slate-500">
               de XP por hora pro treinador
             </div>
             <div className="mt-0.5 text-xs text-slate-500">
-              <strong className="font-semibold text-slate-700">
+              <strong className="num font-semibold text-slate-700">
                 ≈ {formatXpCompact(activeAnalysis.rawXpPerHour)}
               </strong>{" "}
               XP raw
@@ -1551,7 +1594,7 @@ export const HuntView: React.FC<Props> = ({
                   player.hudXpBonusPercent ?? 0
                 );
                 return totalBonus > 0 ? (
-                  <span className="ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] leading-none font-bold text-amber-900">
+                  <span className="num ml-1.5 inline-block rounded bg-amber-100 px-1.5 py-0.5 text-[10px] leading-none font-bold text-amber-900">
                     +{totalBonus}% XP
                   </span>
                 ) : null;
@@ -1560,7 +1603,7 @@ export const HuntView: React.FC<Props> = ({
           </div>
 
           <div>
-            <div className="text-xl font-extrabold tracking-tight text-slate-950 sm:text-2xl">
+            <div className="num text-xl font-black tracking-tight text-slate-950 sm:text-2xl">
               {activeAnalysis.leadCapHeadline}
             </div>
             <div className="mt-0.5 text-xs leading-snug text-slate-500">
@@ -1569,7 +1612,7 @@ export const HuntView: React.FC<Props> = ({
           </div>
 
           <div>
-            <div className="text-xl font-extrabold tracking-tight text-slate-950 sm:text-2xl">
+            <div className="num text-xl font-black tracking-tight text-slate-950 sm:text-2xl">
               {formatInt(activeAnalysis.killsPerHour)}
             </div>
             <div className="mt-0.5 text-xs text-slate-500">abates por hora</div>
@@ -1577,9 +1620,9 @@ export const HuntView: React.FC<Props> = ({
 
           <div>
             <div
-              className={`text-xl font-extrabold tracking-tight sm:text-2xl ${
+              className={`text-xl font-black tracking-tight sm:text-2xl ${
                 activeAnalysis.risk === "baixo"
-                  ? "text-slate-950"
+                  ? "text-emerald-700"
                   : activeAnalysis.risk === "médio"
                     ? "text-amber-600"
                     : "text-rose-600"
@@ -1595,11 +1638,11 @@ export const HuntView: React.FC<Props> = ({
         {docked && renderActionBar(true)}
 
         {/* Type-Colored Team Bento Grid */}
-        <div className={`grid grid-cols-1 gap-3 lg:grid-cols-12 ${docked ? "mt-4" : "mt-6"}`}>
+        <div className={`grid grid-cols-1 gap-3 lg:grid-cols-12 ${docked ? "mt-4" : "mt-5"}`}>
           {/* Lead Card */}
           <div
-            className={`relative flex flex-col justify-between overflow-hidden rounded-xl lg:col-span-4 lg:row-span-2 ${
-              docked ? "min-h-[195px] p-4" : "min-h-[270px] p-5"
+            className={`bento-card relative flex flex-col justify-between overflow-hidden rounded-2xl lg:col-span-4 lg:row-span-2 ${
+              docked ? "min-h-[195px] p-4" : "min-h-[272px] p-5"
             }`}
             style={{ backgroundColor: leadTheme.cardBg, color: leadTheme.cardText }}
           >
@@ -1612,17 +1655,17 @@ export const HuntView: React.FC<Props> = ({
             <div className="relative z-10 flex items-start justify-between gap-2">
               <div>
                 <div className="flex items-center gap-2">
-                  <span className="text-xs font-semibold uppercase tracking-wide opacity-90">
+                  <span className="text-[11px] font-bold uppercase tracking-wider opacity-90">
                     Em campo
                   </span>
                   <span
-                    className="rounded-md px-1.5 py-0.5 text-[10px] font-extrabold"
+                    className="num rounded-md px-1.5 py-0.5 text-[10px] font-extrabold"
                     style={{ backgroundColor: leadTheme.pillBg, color: leadTheme.pillText }}
                   >
                     ⚔ {formatInt(activeAnalysis.leadForce)}
                   </span>
                 </div>
-                <div className={`mt-0.5 font-extrabold tracking-tight ${docked ? "text-2xl" : "text-3xl"}`}>
+                <div className={`mt-0.5 font-black tracking-tight ${docked ? "text-2xl" : "text-3xl"}`}>
                   {formatMonLabel(liveLead)}
                 </div>
 
@@ -1636,6 +1679,25 @@ export const HuntView: React.FC<Props> = ({
                       {TYPE_PT[t] ?? t}
                     </span>
                   ))}
+                  {activeAnalysis.weaknessSummary.isSuperEffective ? (
+                    <span
+                      className="rounded-full px-2 py-0.5 text-[11px] font-extrabold"
+                      style={{ backgroundColor: leadTheme.pillBg, color: leadTheme.pillText }}
+                    >
+                      ⚡ 2× Super Efetivo
+                    </span>
+                  ) : activeAnalysis.weaknessSummary.isPartialSuperEffective ? (
+                    <span
+                      className="rounded-full px-2 py-0.5 text-[11px] font-extrabold"
+                      style={{ backgroundColor: leadTheme.pillBg, color: leadTheme.pillText }}
+                    >
+                      ⚡ {formatDec(activeAnalysis.weaknessSummary.leadBestMult)}×
+                    </span>
+                  ) : activeAnalysis.weaknessSummary.leadBestMult < 0.9 ? (
+                    <span className="rounded-full bg-rose-600/90 px-2 py-0.5 text-[11px] font-extrabold text-white">
+                      ⚠️ {formatDec(activeAnalysis.weaknessSummary.leadBestMult)}×
+                    </span>
+                  ) : null}
                 </div>
 
                 <div className="mt-2 flex flex-wrap items-center gap-1.5 text-sm font-semibold opacity-95">
@@ -1655,7 +1717,7 @@ export const HuntView: React.FC<Props> = ({
                   <div className="mt-2 max-w-[200px]">
                     <div className="flex justify-between text-[10px] font-bold opacity-90">
                       <span>XP p/ Nv {liveLead.lv + 1}</span>
-                      <span>{Math.floor(leadXp.pct)}%</span>
+                      <span className="num">{Math.floor(leadXp.pct)}%</span>
                     </div>
                     <div className="mt-1 h-1.5 w-full overflow-hidden rounded-full bg-black/20">
                       <div
@@ -1677,10 +1739,10 @@ export const HuntView: React.FC<Props> = ({
             </div>
 
             <div className={`relative z-10 ${docked ? "mt-4" : "mt-6"}`}>
-              <div className="text-xl font-extrabold tracking-tight">
+              <div className="num text-xl font-black tracking-tight">
                 {formatDec(activeAnalysis.secPerKill)} s por abate
               </div>
-              <div className="mt-0.5 text-xs opacity-95">
+              <div className="num mt-0.5 text-xs opacity-95">
                 {formatDec(activeAnalysis.walkSecPerKill)} s andando e{" "}
                 {formatDec(activeAnalysis.fightSecPerKill)} s lutando
               </div>
@@ -1697,7 +1759,7 @@ export const HuntView: React.FC<Props> = ({
               return (
                 <div
                   key={b.mon.uid}
-                  className={`relative flex flex-col justify-between overflow-hidden rounded-xl ${
+                  className={`bento-card relative flex flex-col justify-between overflow-hidden rounded-2xl ${
                     docked ? "min-h-[120px] p-3" : "min-h-[150px] p-3.5"
                   } ${bUp ? "ring-2 ring-emerald-400" : ""}`}
                   style={{ backgroundColor: theme.cardBg, color: theme.cardText }}
@@ -1716,7 +1778,7 @@ export const HuntView: React.FC<Props> = ({
                         className="pixel-sprite -ml-1 -mt-1 h-11 w-11 object-contain drop-shadow-xs"
                       />
                       <span
-                        className="rounded px-1.5 py-0.5 text-[10px] font-extrabold"
+                        className="num rounded px-1.5 py-0.5 text-[10px] font-extrabold"
                         style={{ backgroundColor: theme.pillBg, color: theme.pillText }}
                       >
                         ⚔ {formatInt(b.force)}
@@ -1743,7 +1805,7 @@ export const HuntView: React.FC<Props> = ({
                             style={{ width: `${bXp.pct}%` }}
                           />
                         </div>
-                        <span className="text-[9px] font-bold opacity-90">
+                        <span className="num text-[9px] font-bold opacity-90">
                           {Math.floor(bXp.pct)}%
                         </span>
                       </div>
@@ -1752,7 +1814,7 @@ export const HuntView: React.FC<Props> = ({
 
                   <div className="relative z-10 mt-2.5 space-y-1">
                     <div>
-                      <div className="text-sm font-extrabold">+{formatPct(b.upliftPct)}</div>
+                      <div className="num text-sm font-black">+{formatPct(b.upliftPct)}</div>
                       <div className="text-[11px] leading-snug opacity-95">{b.reasonText}</div>
                     </div>
                     {b.upgradeHint && (
@@ -1770,11 +1832,11 @@ export const HuntView: React.FC<Props> = ({
 
             {/* Bench Uplift Summary Card */}
             <div
-              className={`flex flex-col justify-between rounded-xl bg-slate-100 text-slate-900 ${
+              className={`flex flex-col justify-between rounded-2xl border border-slate-200/80 bg-slate-100 text-slate-900 ${
                 docked ? "min-h-[120px] p-3" : "min-h-[150px] p-3.5"
               }`}
             >
-              <div className="text-xl font-extrabold text-slate-950">
+              <div className="num text-2xl font-black text-slate-950">
                 +{activeAnalysis.benchTotalUpliftPct}%
               </div>
               <div className="space-y-1.5">
@@ -2384,7 +2446,7 @@ export const HuntView: React.FC<Props> = ({
 
       {/* COMPACT TURBO XP TEASER STRIP */}
       {hyperPlan.topUpgrades[0] && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-indigo-200 bg-indigo-50/70 px-4 py-3">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-3">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-4 w-4 shrink-0 text-indigo-600" />
             <div className="text-xs text-indigo-950">
@@ -2392,7 +2454,7 @@ export const HuntView: React.FC<Props> = ({
                 Turbo XP (+{formatPct(hyperPlan.topUpgrades[0].gainPct)} XP/h):
               </strong>{" "}
               {hyperPlan.topUpgrades[0].title} →{" "}
-              <strong>≈ {formatXpCompact(hyperPlan.topUpgrades[0].afterXpPerHour)}/h</strong> (
+              <strong className="num">≈ {formatXpCompact(hyperPlan.topUpgrades[0].afterXpPerHour)}/h</strong> (
               {hyperPlan.topUpgrades[0].candiesNeeded > 0
                 ? `🍬 ${hyperPlan.topUpgrades[0].candiesNeeded} candies`
                 : "0 candies"}
@@ -2401,13 +2463,183 @@ export const HuntView: React.FC<Props> = ({
           </div>
           <button
             onClick={onOpenPlanTab}
-            className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+            className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
           >
             Ver plano completo
             <ArrowRight className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
+        </div>
+
+        {/* STICKY RIGHT SIDEBAR: LIVE TOP-12 RANKED HUNTS (DESKTOP XL) */}
+        {!docked && (
+          <aside className="hidden xl:block xl:sticky xl:top-20">
+            <div className="overflow-hidden rounded-2xl border border-slate-200/90 bg-white shadow-sm">
+              <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
+                <div>
+                  <div className="text-xs font-black tracking-tight text-slate-950">
+                    Top Caçadas
+                  </div>
+                  <div className="text-[10px] font-semibold text-slate-500">
+                    Clique para comparar em 0 ms
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setBrowsingList(true)}
+                  className="rounded-lg border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] font-bold text-slate-700 transition hover:bg-slate-100"
+                >
+                  Todas ({analyses.length})
+                </button>
+              </div>
+
+              {/* Quick pin for current in-game hunt if outside Top 12 */}
+              {player.currentHuntId &&
+                HUNT_MAP.has(player.currentHuntId) &&
+                !analyses.slice(0, 12).some((a) => a.hunt.id === player.currentHuntId) && (
+                  <div className="border-b border-slate-100 bg-emerald-50/60 px-2.5 py-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setViewingCurrentSetup(false);
+                        onSelectHunt(player.currentHuntId!);
+                      }}
+                      className="flex w-full items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-white px-2.5 py-1.5 text-left text-[11px] font-bold text-emerald-800 transition hover:bg-emerald-50"
+                    >
+                      <span className="truncate">📍 {currentHuntName}</span>
+                      <span className="shrink-0 text-[10px] font-extrabold text-emerald-600">
+                        Atual
+                      </span>
+                    </button>
+                  </div>
+                )}
+
+              <div className="max-h-[calc(100vh-210px)] divide-y divide-slate-100 overflow-y-auto">
+                {(() => {
+                  const metricOf = (a: HuntAnalysis) =>
+                    goal === "pokemon_xp"
+                      ? a.pokemonXpPerHour
+                      : goal === "kills"
+                        ? a.killsPerHour
+                        : a.trainerXpPerHour;
+                  const topVal = Math.max(1, metricOf(analyses[0] ?? activeAnalysis));
+                  return analyses.slice(0, 12).map((item, idx) => {
+                    const val = metricOf(item);
+                    const pct = Math.min(100, Math.max(8, Math.round((val / topVal) * 100)));
+                    const isSel = !viewingCurrentSetup && item.hunt.id === hunt.id;
+                    const isCur = item.hunt.id === player.currentHuntId;
+                    return (
+                      <button
+                        key={item.hunt.id}
+                        type="button"
+                        onClick={() => {
+                          setViewingCurrentSetup(false);
+                          onSelectHunt(item.hunt.id);
+                        }}
+                        className={`flex w-full flex-col gap-1.5 px-3 py-2.5 text-left transition ${
+                          isSel
+                            ? "bg-blue-50/80 ring-1 ring-inset ring-blue-300/70"
+                            : "hover:bg-slate-50"
+                        }`}
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <span
+                              className={`num inline-flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-[10px] font-black ${
+                                idx === 0
+                                  ? "bg-amber-100 text-amber-800"
+                                  : idx <= 2
+                                    ? "bg-blue-100 text-blue-700"
+                                    : "bg-slate-100 text-slate-500"
+                              }`}
+                            >
+                              {idx + 1}
+                            </span>
+                            <span className="truncate text-xs font-extrabold text-slate-900">
+                              {item.hunt.name}
+                            </span>
+                            {isCur && (
+                              <span
+                                title="Sua caçada atual no jogo"
+                                className="h-1.5 w-1.5 shrink-0 rounded-full bg-emerald-500"
+                              />
+                            )}
+                          </div>
+                          <span className="num shrink-0 text-xs font-black text-slate-950">
+                            {goal === "kills"
+                              ? `${formatInt(val)}/h`
+                              : formatXpCompact(val)}
+                          </span>
+                        </div>
+
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="flex min-w-0 items-center gap-1.5">
+                            <img
+                              src={getSpriteUrl(item.lead.sp, item.lead.sh)}
+                              alt={item.leadSpecies.name}
+                              className="pixel-sprite h-5 w-5 shrink-0 object-contain"
+                            />
+                            <span className="truncate text-[11px] font-semibold text-slate-600">
+                              {item.leadSpecies.name}
+                            </span>
+                            {item.calibratedMinutes ? (
+                              <span className="rounded bg-teal-100 px-1 text-[9px] font-bold text-teal-800">
+                                ✓
+                              </span>
+                            ) : isHuntMeasuredInGame(item.hunt.id) ? (
+                              <span className="rounded bg-emerald-50 px-1 text-[9px] font-bold text-emerald-700">
+                                ✓
+                              </span>
+                            ) : null}
+                          </div>
+
+                          <span
+                            className={`num text-[10px] font-bold ${
+                              item.risk === "alto"
+                                ? "text-rose-600"
+                                : item.risk === "médio"
+                                  ? "text-amber-600"
+                                  : "text-slate-400"
+                            }`}
+                          >
+                            Nv {item.hunt.listLv}
+                            {item.risk !== "baixo" ? ` · ${item.risk}` : ""}
+                          </span>
+                        </div>
+
+                        <div className="h-1 w-full overflow-hidden rounded-full bg-slate-200/80">
+                          <div
+                            className={`h-full rounded-full ${
+                              isSel
+                                ? "bg-blue-600"
+                                : idx === 0
+                                  ? "bg-emerald-500"
+                                  : "bg-slate-400/70"
+                            }`}
+                            style={{ width: `${pct}%` }}
+                          />
+                        </div>
+                      </button>
+                    );
+                  });
+                })()}
+              </div>
+
+              <div className="border-t border-slate-100 bg-slate-50/70 p-2.5">
+                <button
+                  type="button"
+                  onClick={() => setBrowsingList(true)}
+                  className="flex w-full items-center justify-center gap-1 rounded-xl border border-slate-200 bg-white py-1.5 text-[11px] font-bold text-slate-700 transition hover:bg-slate-50"
+                >
+                  Ver todas as {analyses.length} caçadas
+                  <ArrowRight className="h-3 w-3" />
+                </button>
+              </div>
+            </div>
+          </aside>
+        )}
+      </div>
 
       {/* MANUAL "ACERTAR COM O JOGO" PHYSICAL MAP CALIBRATION MODAL */}
       {calibrateOpen && (

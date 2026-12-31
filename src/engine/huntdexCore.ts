@@ -1174,7 +1174,8 @@ function perigo(m: PokeMon, h: CompiledHunt, trainerLv?: number) {
 }
 
 function contra(m: PokeMon, h: CompiledHunt, trainerLv?: number): ContraResult {
-  const ch = `${chaveMon(m, trainerLv)}@${h.id}@${h.vao.toFixed(2)}`;
+  const spawnSig = h.alvos.map((a) => `${a.sp}:${Math.round(a.p * 100)}`).join(",");
+  const ch = `${chaveMon(m, trainerLv)}@${h.id}@${h.vao.toFixed(2)}@${spawnSig}`;
   let r = CONTRA_CACHE.get(ch);
   if (r) return r;
   if (CONTRA_CACHE.size > 15000) CONTRA_CACHE.clear();

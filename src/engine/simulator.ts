@@ -72,6 +72,7 @@ export interface SimCoreOutput {
   riskScore: number;
   respawnCapped: boolean;
   walkStepActive: boolean;
+  walkStepPenaltyPct: number;
   walkSecBetweenPacks: number;
   lapTimeSec: number;
   respawnSec: number;
@@ -161,6 +162,14 @@ export function resolveLiveHunt(hunt: HuntData, player?: PlayerState): HuntData 
   if (ov.rare && !combined.includes(ov.rare)) combined.push(ov.rare);
   const validSpecies = combined.filter((sp) => SPECIES_MAP.has(sp));
   if (validSpecies.length === 0) return hunt;
+
+  // Preserve exact server spawn weights (`hasWeights`) whenever live catalog reports the exact same species set!
+  if (hunt.hasWeights) {
+    const curSet = hunt.spawns.map((s) => s.sp).sort().join(",");
+    const ovSet = [...new Set(validSpecies)].sort().join(",");
+    if (curSet === ovSet) return hunt;
+  }
+
   const raw = validSpecies.map((sp) => ({
     sp,
     rawW: ov.rare && sp === ov.rare ? 0.25 : 1.0,
@@ -172,10 +181,9 @@ export function resolveLiveHunt(hunt: HuntData, player?: PlayerState): HuntData 
     weight: Math.round((x.rawW / sum) * 1000) / 1000,
     ...(x.isRare ? { isRare: true } : {}),
   }));
+  // Keep our clean PT-BR hunt.name & authoritative V0.57 listLv instead of raw English catalog strings!
   return {
     ...hunt,
-    name: ov.name || hunt.name,
-    listLv: typeof ov.level === "number" && ov.level > 0 ? ov.level : hunt.listLv,
     fixedSpawns: validSpecies,
     spawnVerified: true,
     spawns,
@@ -290,6 +298,7 @@ export function simulateTeamOnHunt(
       riskScore: 0,
       respawnCapped: false,
       walkStepActive: false,
+      walkStepPenaltyPct: 0,
       walkSecBetweenPacks: 0,
       lapTimeSec: 0,
       respawnSec: RENASCE_DEFAULT,
@@ -376,6 +385,14 @@ export function simulateTeamOnHunt(
   const avgWildHp = h.celas.reduce((s, c) => s + c.vida * c.p, 0);
   const effectiveDps = fightSecPerKill > 0 ? avgWildHp / fightSecPerKill : 0;
 
+  // Exact real walk-step penalty at `trainerLv` (e.g. +21% at Lv 35-36, only ~2% at Lv 45!)
+  const hasPrem = player.premium || (player.premiumBonusPercent ?? 0) > 0;
+  const baseSoma = 1 + (hasPrem ? 0.05 : 0);
+  const fastRef = ritmoDe(trainerLv, baseSoma + 0.04);
+  const curRef = ritmoDe(trainerLv, baseSoma + Math.max(0, b.veloz));
+  const walkStepPenaltyPct = fastRef > 0 ? Math.max(0, Math.round((curRef / fastRef - 1) * 100)) : 0;
+  const walkStepActive = b.veloz >= 0.025 || walkStepPenaltyPct < 6;
+
   return {
     trainerXpPerHour: Math.round(trainerXpPerHour),
     rawXpPerHour: Math.round(rawXpPerHour),
@@ -387,7 +404,8 @@ export function simulateTeamOnHunt(
     risk: r.risco,
     riskScore: Math.round(Math.max(r.porBando, r.susto * 2.5) * 100) / 100,
     respawnCapped: r.saturada || r.vazias >= 0.15,
-    walkStepActive: b.veloz >= 0.025,
+    walkStepActive,
+    walkStepPenaltyPct,
     walkSecBetweenPacks: Math.round(walkSecBetweenPacks * 100) / 100,
     lapTimeSec: Math.round(lapTimeSec * 10) / 10,
     respawnSec,
@@ -569,6 +587,21 @@ function areMovesOutOfSync(lead: PokeMon, recs: MoveRecommendation[]): boolean {
   return false;
 }
 
+function extractLeadActualOrderNames(lead: PokeMon): string[] {
+  if (lead.gr && lead.gr.length > 0) {
+    const out: string[] = [];
+    for (const r of lead.gr) {
+      if (r.off || !r.id || r.id === "tackle") continue;
+      const onlyOne = Boolean(r.se?.some((c) => c.se === "alvos" && c.v === 1 && (c.op === "=" || c.op === "<=")));
+      out.push(onlyOne ? `${r.id}=1` : r.id);
+    }
+    if (out.length > 0) return out;
+  }
+  return getPokemonMoves(lead, false)
+    .filter((m) => m.id !== "tackle")
+    .map((m) => m.id);
+}
+
 export function buildHuntAnalysis(
   hunt: HuntData,
   lead: PokeMon,
@@ -581,6 +614,21 @@ export function buildHuntAnalysis(
   const simFull = simulateTeamOnHunt(liveHunt, fullParty, 0, player);
   const simSolo = simulateTeamOnHunt(liveHunt, [lead], 0, player);
   const spawnIds = ch.alvos.map((a) => a.sp);
+  const movesOut = areMovesOutOfSync(lead, simFull.moveRecommendations);
+
+  // Measure real XP/h lost when the lead's in-game move order differs from `melhorOrdem`!
+  let moveOrderLossXpPerHour = 0;
+  let moveOrderLossPct = 0;
+  if (movesOut && simFull.trainerXpPerHour > 0) {
+    const actualOrd = extractLeadActualOrderNames(lead);
+    if (actualOrd.length > 0) {
+      const simActual = simulateTeamOnHunt(liveHunt, fullParty, 0, player, undefined, undefined, actualOrd);
+      if (simActual.trainerXpPerHour > 0 && simFull.trainerXpPerHour > simActual.trainerXpPerHour) {
+        moveOrderLossXpPerHour = simFull.trainerXpPerHour - simActual.trainerXpPerHour;
+        moveOrderLossPct = Math.round((moveOrderLossXpPerHour / simFull.trainerXpPerHour) * 1000) / 10;
+      }
+    }
+  }
 
   const benchContributions = bench
     .map((_, i) =>
@@ -670,6 +718,7 @@ export function buildHuntAnalysis(
     calibratedRatio: cal?.rawRatio,
     calibratedSource: cal?.source,
     walkStepActive: simFull.walkStepActive,
+    walkStepPenaltyPct: simFull.walkStepPenaltyPct,
     walkSecBetweenPacks: simFull.walkSecBetweenPacks,
     lapTimeSec: simFull.lapTimeSec,
     respawnSec: simFull.respawnSec,
@@ -680,11 +729,13 @@ export function buildHuntAnalysis(
     packsPerLap: simFull.packsPerLap,
     bossSecPerSpawn: simFull.bossSecPerSpawn,
     bossKillRate: simFull.bossKillRate,
+    moveOrderLossXpPerHour: moveOrderLossXpPerHour > 0 ? moveOrderLossXpPerHour : undefined,
+    moveOrderLossPct: moveOrderLossPct > 0 ? moveOrderLossPct : undefined,
     wildLevelRange: ch.niveis,
     levelDelta: liveHunt.calcLv - player.trainerLevel,
     synergy: evaluateTeamSynergies(fullParty, 0),
     moveRecommendations: simFull.moveRecommendations,
-    movesOutOfSync: areMovesOutOfSync(lead, simFull.moveRecommendations),
+    movesOutOfSync: movesOut,
     weaknessSummary: {
       weakTypes: ch.weakTypes,
       leadBestMult,

@@ -162,7 +162,7 @@ export const PokemonScoreCard: React.FC<Props> = ({ mon, compact = false }) => {
               key={i}
               points={pts}
               fill="none"
-              stroke="#e2e8f0"
+              stroke="var(--ph-radar-grid, #e2e8f0)"
               strokeWidth="1"
             />
           ))}
@@ -175,7 +175,7 @@ export const PokemonScoreCard: React.FC<Props> = ({ mon, compact = false }) => {
               y1={cy}
               x2={d.outer.x}
               y2={d.outer.y}
-              stroke="#e2e8f0"
+              stroke="var(--ph-radar-grid, #e2e8f0)"
               strokeWidth="1"
             />
           ))}
@@ -183,8 +183,8 @@ export const PokemonScoreCard: React.FC<Props> = ({ mon, compact = false }) => {
           {/* Filled Stat Polygon */}
           <polygon
             points={dataPoly}
-            fill="rgba(37, 99, 235, 0.16)"
-            stroke="#1d6fd8"
+            fill="var(--ph-radar-fill, rgba(37, 99, 235, 0.16))"
+            stroke="var(--ph-radar-accent, #1d6fd8)"
             strokeWidth="2"
             strokeLinejoin="round"
           />
@@ -200,15 +200,15 @@ export const PokemonScoreCard: React.FC<Props> = ({ mon, compact = false }) => {
                   cx={d.pt.x}
                   cy={d.pt.y}
                   r={isBlue ? 4.5 : 3.5}
-                  fill="#1d6fd8"
-                  stroke="#ffffff"
+                  fill="var(--ph-radar-accent, #1d6fd8)"
+                  stroke="var(--ph-surface, #ffffff)"
                   strokeWidth="1.5"
                 />
                 <text
                   x={lx}
                   y={ly}
                   textAnchor={d.anchor}
-                  fill={isBlue ? "#1d6fd8" : "#64748b"}
+                  fill={isBlue ? "var(--ph-radar-accent, #1d6fd8)" : "var(--ph-radar-label, #64748b)"}
                   fontSize="11"
                   fontWeight={isBlue ? "700" : "500"}
                 >
@@ -218,7 +218,7 @@ export const PokemonScoreCard: React.FC<Props> = ({ mon, compact = false }) => {
                   x={lx}
                   y={ly + 14}
                   textAnchor={d.anchor}
-                  fill={isBlue ? "#1d6fd8" : "#0f172a"}
+                  fill={isBlue ? "var(--ph-radar-accent, #1d6fd8)" : "var(--ph-radar-val, #0f172a)"}
                   fontSize="12"
                   fontWeight="800"
                 >
