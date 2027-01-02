@@ -3,8 +3,8 @@
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
   "minBridgeVersion": "4.2.3",
   "changelog": [
-    "Regras de Golpes ao Vivo corrigidas (v4.2.5): agora reconhece `Alvos = 1`, `Alvos <= 1` E `Alvos < 2` como equivalentes, sincroniza imediatamente mudanças em `og` e `gr` (inclusive em Pokémon do PC) e mostra no banner o que está sendo 'Lido no jogo agora' (avisando na hora se faltou a regra 'Alvos = 1' no golpe em 1º lugar)!",
-    "Conexão Ao Vivo blindada + Aviso claro de Modo Demo: corrigida condição de corrida ao abrir o painel, limite de PC comprimido em 2 MB (900/900 Pokémon) + banner visível se cair em Modo Demo!",
-    "Spawns ao Vivo (`S2C 42`), Golpes (`as(e)`), Auto-Calibração (v5) e Modo Dividido Real (Split-Screen) — 100% grátis e somente leitura!"
+    "Clareza total no XP/h com golpes fora da regra (v4.2.6): mostra 'Com seus golpes atuais: ≈ X/h' logo abaixo do XP máximo, ajusta 'vs modelo' e a calibração de mapa pra usar sua barra real de golpes e não diz mais 'Tudo certo no jogo!' quando ainda falta configurar a regra dos golpes!",
+    "Regras de Golpes ao Vivo corrigidas (v4.2.5): reconhece 'Selvagens na tela = 1', '≤ 1' e '< 2', atualiza instantaneamente `og` e `gr` (time e PC) e mostra 'Lido no jogo agora' no aviso!",
+    "Conexão Ao Vivo blindada + Modo Dividido Real (Split-Screen) + Spawns (`S2C 42`) e Golpes (`as(e)`) exatos — 100% grátis e somente leitura!"
   ]
 }

@@ -757,7 +757,15 @@ export const HuntView: React.FC<Props> = ({
     ? HUNT_MAP.get(player.offlineHuntId)?.name ?? player.offlineHuntId
     : "nenhuma";
 
-  const renderActionBar = (promoted = false) => (
+  const moveLoss = activeAnalysis.moveOrderLossXpPerHour ?? 0;
+  const hasSignificantMoveLoss = moveLoss >= 3000;
+  const currentMovesXpPerHour = hasSignificantMoveLoss
+    ? Math.max(0, activeAnalysis.trainerXpPerHour - moveLoss)
+    : activeAnalysis.trainerXpPerHour;
+
+  const renderActionBar = (promoted = false) => {
+    const allAligned = teamDiff.sameTeam && teamDiff.sameLead && hunt.id === player.currentHuntId;
+    return (
     <div
       className={`flex flex-wrap items-center justify-between gap-2.5 ${
         promoted
@@ -771,13 +779,19 @@ export const HuntView: React.FC<Props> = ({
             <ShieldCheck className="h-3 w-3" />
             Guia manual (somente leitura)
           </span>
-          <span>
-            {teamDiff.sameTeam && teamDiff.sameLead && hunt.id === player.currentHuntId
-              ? "Tudo certo no jogo!"
+          <span className={allAligned && hasSignificantMoveLoss ? "text-amber-700" : undefined}>
+            {allAligned
+              ? hasSignificantMoveLoss
+                ? "Falta ajustar os golpes!"
+                : "Tudo certo no jogo!"
               : `Como montar em ${hunt.name}:`}
           </span>
         </div>
-        <p className="mt-1 text-xs leading-snug text-slate-600">{diffSentence}</p>
+        <p className="mt-1 text-xs leading-snug text-slate-600">
+          {allAligned && hasSignificantMoveLoss
+            ? `Seu time e a caçada estão certos, mas os golpes do ${leadSpecies.name} estão perdendo −${formatXpCompact(moveLoss)}/h (veja o aviso acima).`
+            : diffSentence}
+        </p>
       </div>
 
       <div className="flex flex-wrap items-center gap-1.5">
@@ -830,7 +844,8 @@ export const HuntView: React.FC<Props> = ({
         </span>
       </div>
     </div>
-  );
+    );
+  };
 
   return (
     <div className="space-y-4">
@@ -890,16 +905,18 @@ export const HuntView: React.FC<Props> = ({
                   const expected =
                     sess.isTrainerXp === false
                       ? activeAnalysis.pokemonXpPerHour
-                      : activeAnalysis.trainerXpPerHour;
+                      : currentMovesXpPerHour;
                   if (expected <= 0) return null;
                   const delta = Math.round(((sess.trainerXpPerHour - expected) / expected) * 100);
                   const good = Math.abs(delta) <= 15;
                   return (
                     <span
                       title={
-                        player.xphTabelaRatio
-                          ? `Escala da conta vs tabela oficial: ${formatDec(player.xphTabelaRatio, 2)}×`
-                          : "Diferença entre a medição real e o simulador"
+                        hasSignificantMoveLoss && sess.isTrainerXp !== false
+                          ? `Comparado com seus golpes atuais (≈ ${formatXpCompact(currentMovesXpPerHour)}/h); ajustando a regra dos golpes sobe pra ≈ ${formatXpCompact(activeAnalysis.trainerXpPerHour)}/h.`
+                          : player.xphTabelaRatio
+                            ? `Escala da conta vs tabela oficial: ${formatDec(player.xphTabelaRatio, 2)}×`
+                            : "Diferença entre a medição real e o simulador"
                       }
                       className={`num rounded px-1.5 py-0.5 text-[10px] font-extrabold ${
                         good ? "bg-emerald-100 text-emerald-800" : "bg-amber-100 text-amber-800"
@@ -1594,6 +1611,12 @@ export const HuntView: React.FC<Props> = ({
             <div className="mt-1 text-xs font-medium text-slate-500">
               de XP por hora pro treinador
             </div>
+            {hasSignificantMoveLoss && (
+              <div className="mt-1 inline-flex items-center gap-1 rounded-md bg-amber-100/90 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                <span>Com seus golpes atuais:</span>
+                <strong className="num">≈ {formatXpCompact(currentMovesXpPerHour)}/h</strong>
+              </div>
+            )}
             <div className="mt-0.5 text-xs text-slate-500">
               <strong className="num font-semibold text-slate-700">
                 ≈ {formatXpCompact(activeAnalysis.rawXpPerHour)}

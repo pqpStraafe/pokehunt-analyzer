@@ -851,7 +851,17 @@ export function computeHuntSessionPhysics(
   const hunt = DB.hunts.find((h) => h.id === huntId);
   if (!hunt || party.length === 0) return null;
   const uncalPlayer: PlayerState = { ...player, source: "demo" };
-  const sim = simulateTeamOnHunt(hunt, party, activeIndex, uncalPlayer);
+  const lead = party[activeIndex] ?? party[0];
+  const actualOrd = lead ? extractLeadActualOrderNames(lead) : undefined;
+  const sim = simulateTeamOnHunt(
+    hunt,
+    party,
+    activeIndex,
+    uncalPlayer,
+    undefined,
+    undefined,
+    actualOrd && actualOrd.length > 0 ? actualOrd : undefined
+  );
   return {
     projectedXpPerHour: sim.trainerXpPerHour,
     packAvg: sim.packAvg,
