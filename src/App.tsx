@@ -538,9 +538,31 @@ export function App() {
     };
     window.addEventListener("message", onMessage);
 
-    if (inExt) sendLiveCommand({ kind: "request-snapshot" });
+    if (inExt) {
+      sendLiveCommand({ kind: "request-snapshot" });
+    }
     return () => window.removeEventListener("message", onMessage);
   }, [inExt, showToast]);
+
+  // Auto-retry live snapshot handshake while still on Demo in extension/userscript mode
+  useEffect(() => {
+    if (!inExt || player.source !== "demo") return;
+    let tries = 0;
+    const retry = () => {
+      if (playerRef.current.source !== "demo") return;
+      sendLiveCommand({ kind: "request-snapshot" });
+    };
+    const timer = window.setInterval(() => {
+      tries++;
+      retry();
+      if (tries >= 5) window.clearInterval(timer);
+    }, 1800);
+    window.addEventListener("focus", retry);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener("focus", retry);
+    };
+  }, [inExt, player.source]);
 
   // Cleanup toast timer on unmount
   useEffect(() => {
@@ -1035,7 +1057,7 @@ export function App() {
                 }`}
               />
               {!inExt && <Plug className="h-3 w-3" />}
-              <span className="hidden md:inline">
+              <span className={player.source === "demo" ? "inline text-[11px]" : "hidden md:inline"}>
                 {player.source === "live"
                   ? "Ao vivo"
                   : player.source === "import"
@@ -1122,6 +1144,40 @@ export function App() {
                 <X className="h-3.5 w-3.5" />
               </button>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* Unmissable Demo Mode Warning when running inside PokéHunt without live WebSocket sync */}
+      {inExt && !awaitingLive && player.source === "demo" && (
+        <div className="border-b border-amber-300 bg-amber-50/95 px-3 py-2.5 text-xs text-amber-950">
+          <div className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <strong className="font-extrabold">
+                ⚠️ Modo Demo (Treinador fictício Nv 43) — sua conta real ainda não sincronizou!
+              </strong>{" "}
+              <span className="opacity-90">
+                Os Pokémon abaixo (Arcanine, Gyarados, Exeggutor…) são apenas de demonstração. Se
+                você atualizou a extensão ou o jogo já estava aberto, dê <strong>F5 na aba do PokéHunt</strong>{" "}
+                para ler seus Pokémon reais.
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={async () => {
+                const res = await sendLiveCommand({ kind: "request-snapshot" });
+                showToast(
+                  res.ok
+                    ? "Sincronizando sua conta..."
+                    : "Aba conectada antes da extensão — dê F5 no PokéHunt para sincronizar!",
+                  res.ok
+                );
+              }}
+              className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-amber-600 px-3 py-1.5 text-[11px] font-extrabold text-white hover:bg-amber-700"
+            >
+              <RefreshCw className="h-3 w-3" />
+              Tentar sincronizar
+            </button>
           </div>
         </div>
       )}

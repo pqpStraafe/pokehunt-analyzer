@@ -158,7 +158,7 @@ function decodeUnwrapped(frame: { flags: number; body: Uint8Array }): Record<str
   if ((frame.flags & ~FLAG_COMPRESSED) !== 0) return null;
   let body = frame.body;
   if ((frame.flags & FLAG_COMPRESSED) !== 0) {
-    if (body.length > 400_000) return null;
+    if (body.length > 2_000_000) return null;
     try {
       body = inflateSync(body);
     } catch {
@@ -1435,7 +1435,11 @@ const WebSocketProxy = new Proxy(NativeWS, {
     const ws = args.length > 1 && args[1] !== undefined ? new target(args[0], args[1]) : new target(args[0]);
     try {
       const urlStr = typeof args[0] === "string" ? args[0] : String(args[0] ?? "");
-      if (urlStr.includes("/game-socket")) {
+      if (
+        urlStr.includes("/game-socket") ||
+        urlStr.includes("pokehunt.com.br") ||
+        urlStr.startsWith("/")
+      ) {
         ws.addEventListener("message", (ev: MessageEvent) => {
           try {
             const msgs = decodeServerPacket(ev.data);

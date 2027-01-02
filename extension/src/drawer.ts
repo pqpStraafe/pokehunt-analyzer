@@ -500,6 +500,18 @@ function mountDrawer(): void {
         return;
       }
 
+      if (d.command?.kind === "request-snapshot") {
+        // Fix iframe.load vs React-mount race: immediately push dock-state + cached snapshot when React asks!
+        postToIframe({
+          channel: "pokehunt-analyzer-bridge",
+          type: "dock-state",
+          docked: dockMode,
+        });
+        if (latestSnapshot) pushSnapshotToIframe();
+        postCmdToBridge(d.reqId, d.command);
+        return;
+      }
+
       postCmdToBridge(d.reqId, d.command);
     }
   });

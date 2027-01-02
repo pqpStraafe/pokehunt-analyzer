@@ -3,8 +3,8 @@
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
   "minBridgeVersion": "4.2.3",
   "changelog": [
-    "Correção DEFINITIVA nos Spawns ao Vivo (v4.2.3): corrigido o bug no S2C 42 (`hunt-catalog`) onde `mon.bestiaryId` (IDs legados) fazia o analisador apagar Pokémon da fase (como o Wigglytuff em Berry Forest na neve!), inflando artificialmente o XP/h de 207k para 312k e jogando Sevault Canyon para #3! Agora usa `mon.name` igual ao cliente oficial do PokéHunt e nunca descarta espécies nem pesos oficiais verificados!",
-    "Anti-Vazamento na Auto-Calibração (v5) + Golpes ao Vivo (`as(e)`): mescla todos os 5 golpes desbloqueados (corrige Gengar S 249k → ~500k) e bloqueia vazamento de sessão ao trocar de mapa!",
+    "Conexão Ao Vivo blindada + Aviso claro de Modo Demo (v4.2.4): corrigida condição de corrida ao abrir o painel antes do React montar, ampliado o limite de PC comprimido para 2 MB (900/900 Pokémon) + auto-retry na sincronização e banner bem visível avisando quando a aba estiver em Modo Demo (exigindo F5 após atualizar a extensão)!",
+    "Correção nos Spawns ao Vivo (`S2C 42`), Golpes (`as(e)`) e Auto-Calibração (v5): preserva 100% os Pokémon e pesos reais do servidor, mescla todos os 5 golpes desbloqueados e bloqueia vazamento entre caçadas!",
     "Modo Dividido Real (Split-Screen no Dock) com divisória arrastável + Dark/Light Mode — 100% grátis e somente leitura!"
   ]
 }
