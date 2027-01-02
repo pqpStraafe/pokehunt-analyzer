@@ -1,7 +1,7 @@
 import { decompressSync, inflateSync } from "fflate";
 
-const BRIDGE_VERSION = "4.2.7";
-const BRIDGE_VERSION_NUM = 40207;
+const BRIDGE_VERSION = "4.2.8";
+const BRIDGE_VERSION_NUM = 40208;
 
 // Exact PokéHunt /game-socket wire codec extracted from pokehunt.com.br/chunk-XLZQAJNT.js
 const XOR_MAGIC = 1213550164;
@@ -9,7 +9,10 @@ const FLAG_COMPRESSED = 1;
 const FLAG_BATCH = 2;
 
 const diag = {
+  bootReadyState: typeof document !== "undefined" ? document.readyState : "unknown",
+  bootMs: typeof performance !== "undefined" ? Math.round(performance.now()) : -1,
   wsSeen: 0,
+  via: [] as string[],
   wsHosts: [] as string[],
   frames: 0,
   decoded: 0,
@@ -1496,8 +1499,19 @@ function processBinaryFrame(data: unknown) {
   }
 }
 
+const seenEvents = new WeakSet<object>();
+const origMsgDataDesc =
+  typeof MessageEvent !== "undefined" && MessageEvent.prototype
+    ? Object.getOwnPropertyDescriptor(MessageEvent.prototype, "data")
+    : undefined;
+const origMsgDataGet = origMsgDataDesc?.get;
+
 function onPassiveWsMessage(ev: MessageEvent) {
-  const data = ev.data;
+  if (ev && typeof ev === "object") {
+    if (seenEvents.has(ev)) return;
+    seenEvents.add(ev);
+  }
+  const data = origMsgDataGet ? origMsgDataGet.call(ev) : ev.data;
   if (data instanceof ArrayBuffer || data instanceof Uint8Array) {
     processBinaryFrame(data);
   } else if (typeof Blob !== "undefined" && data instanceof Blob) {
@@ -1512,11 +1526,12 @@ function onPassiveWsMessage(ev: MessageEvent) {
 
 const observedSockets = new WeakSet<object>();
 
-function attachPassiveWsListener(ws: unknown, rawUrl?: unknown) {
+function attachPassiveWsListener(ws: unknown, rawUrl?: unknown, sourceTag = "ctor") {
   if (!ws || typeof ws !== "object") return;
   if (observedSockets.has(ws)) return;
   observedSockets.add(ws);
   diag.wsSeen++;
+  if (sourceTag && !diag.via.includes(sourceTag)) diag.via.push(sourceTag);
   const host = formatSanitizedWsHost(rawUrl ?? (ws as { url?: string }).url);
   if (host && !diag.wsHosts.includes(host) && diag.wsHosts.length < 4) {
     diag.wsHosts.push(host);
@@ -1535,7 +1550,7 @@ const WebSocketProxy = new Proxy(NativeWS, {
   construct(target, args: [string | URL, (string | string[])?]) {
     const ws = args.length > 1 && args[1] !== undefined ? new target(args[0], args[1]) : new target(args[0]);
     try {
-      attachPassiveWsListener(ws, args[0]);
+      attachPassiveWsListener(ws, args[0], "ctor");
     } catch {
       // Never block socket creation
     }
@@ -1545,7 +1560,7 @@ const WebSocketProxy = new Proxy(NativeWS, {
 
 if (!BRIDGE_ALREADY_ACTIVE) {
   window.WebSocket = WebSocketProxy;
-  // Secondary passive fallback: also attach when page assigns `ws.onmessage = ...` (catches sockets created via cached WebSocket refs)
+  // Secondary passive fallback: attach when page assigns `ws.onmessage = ...` (catches cached WebSocket refs)
   try {
     const wsProto = NativeWS?.prototype;
     const origDesc = wsProto ? Object.getOwnPropertyDescriptor(wsProto, "onmessage") : undefined;
@@ -1557,13 +1572,61 @@ if (!BRIDGE_ALREADY_ACTIVE) {
           return origDesc.get!.call(this);
         },
         set(fn) {
-          attachPassiveWsListener(this);
+          attachPassiveWsListener(this, undefined, "onmessage");
           return origDesc.set!.call(this, fn);
         },
       });
     }
   } catch {
     // Optional secondary fallback; constructor Proxy remains primary
+  }
+
+  // Tertiary passive fallback: observe binary MessageEvent.data reads on ALREADY-OPEN WebSockets!
+  // Catches sockets opened BEFORE bridge.js ran (e.g. MV3/Tampermonkey late injection or existing tabs without reload).
+  try {
+    if (origMsgDataDesc && origMsgDataGet && origMsgDataDesc.configurable) {
+      Object.defineProperty(MessageEvent.prototype, "data", {
+        configurable: true,
+        enumerable: origMsgDataDesc.enumerable,
+        get() {
+          const val = origMsgDataGet.call(this);
+          try {
+            if (
+              !seenEvents.has(this) &&
+              (val instanceof ArrayBuffer ||
+                val instanceof Uint8Array ||
+                (typeof Blob !== "undefined" && val instanceof Blob))
+            ) {
+              const tgt = (this as MessageEvent).target as
+                | { url?: unknown; readyState?: unknown }
+                | null
+                | undefined;
+              const isWs =
+                Boolean(tgt && typeof tgt === "object") &&
+                ((typeof NativeWS === "function" && tgt instanceof NativeWS) ||
+                  (typeof tgt?.url === "string" && typeof tgt?.readyState === "number"));
+              if (isWs) {
+                seenEvents.add(this);
+                attachPassiveWsListener(tgt, tgt?.url, "msgdata");
+                if (val instanceof ArrayBuffer || val instanceof Uint8Array) {
+                  processBinaryFrame(val);
+                } else if (typeof Blob !== "undefined" && val instanceof Blob) {
+                  val
+                    .arrayBuffer()
+                    .then((buf) => processBinaryFrame(buf))
+                    .catch(() => {});
+                }
+              }
+            }
+          } catch {
+            // Never disrupt native MessageEvent.data getter
+          }
+          return val;
+        },
+      });
+    }
+  } catch {
+    // Optional tertiary fallback
   }
 }
 
@@ -1670,13 +1733,17 @@ function setDomPollActive(active: boolean) {
 }
 
 function buildSyncDiagMessage(): string {
+  const bootInfo = `boot=${diag.bootReadyState}@${diag.bootMs}ms`;
   if (diag.wsSeen === 0) {
-    return `Bridge v${BRIDGE_VERSION}: 0 WebSockets capturados — a aba já estava conectada antes da extensão (ou outro script antigo está ativo). Dê Ctrl+F5 no PokéHunt!`;
+    return `Bridge v${BRIDGE_VERSION} (${bootInfo}): 0 WebSockets capturados ainda — se você acabou de atualizar, recarregue a aba do PokéHunt (F5) ou desative cópias duplicadas da extensão/Tampermonkey.`;
   }
   if (diag.frames === 0) {
-    return `Bridge v${BRIDGE_VERSION}: ${diag.wsSeen} WS (${diag.wsHosts.join(", ")}) sem pacotes ainda — aguarde logar ou dê F5.`;
+    return `Bridge v${BRIDGE_VERSION} (${bootInfo}, via ${diag.via.join("+")}): ${diag.wsSeen} WS (${diag.wsHosts.join(", ")}) sem pacotes ainda — aguarde 2s ou dê F5.`;
   }
-  return `Bridge v${BRIDGE_VERSION}: ${diag.wsSeen} WS (${diag.wsHosts.join(", ")}), ${diag.frames} frames, ${diag.decoded} msgs, ${diag.pokeStates} poke-state${diag.lastErr ? ` · erro: ${diag.lastErr}` : ""} — troque de mapa ou dê F5.`;
+  if (diag.pokeStates === 0) {
+    return `Bridge v${BRIDGE_VERSION} (${bootInfo}, via ${diag.via.join("+")}): WebSocket ao vivo capturado (${diag.frames} frames, ${diag.decoded} msgs), faltando só o pacote dos Pokémon${diag.lastErr ? ` · erro: ${diag.lastErr}` : ""} — dê 1 toque na ★ de qualquer Pokémon na Equipe ou troque de mapa que sincroniza na hora!`;
+  }
+  return `Bridge v${BRIDGE_VERSION} (${bootInfo}): ${diag.wsSeen} WS, ${diag.frames} frames, ${diag.pokeStates} poke-state${diag.lastErr ? ` · erro: ${diag.lastErr}` : ""}.`;
 }
 
 const onCmdMessage = async (ev: MessageEvent) => {

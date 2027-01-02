@@ -1,10 +1,10 @@
 {
   "repo": "pqpStraafe/pokehunt-analyzer",
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
-  "minBridgeVersion": "4.2.7",
+  "minBridgeVersion": "4.2.8",
   "changelog": [
-    "Sincronização Ao Vivo 100% blindada (v4.2.7): remove filtro rígido de URL do WebSocket (funciona em todos os mundos/shards do PokéHunt!), adiciona observador passivo secundário em `WebSocket.prototype.onmessage`, suporte a `Blob`/zlib/8MB, versão nova do bridge substitui automaticamente scripts antigos (corrige conflito Extensão + Tampermonkey!), corrige resposta perdida antes de `iframe.load` e mostra diagnóstico exato caso ainda não tenha sincronizado!",
-    "Clareza total no XP/h com golpes fora da regra (v4.2.6): mostra 'Com seus golpes atuais: ≈ X/h' logo abaixo do XP máximo, alinha `vs modelo` e a calibração de mapa à sua barra real de golpes!",
-    "Regras de Golpes ao Vivo (`Selvagens na tela = 1` / `≤ 1` / `< 2`), Modo Dividido Real (Split-Screen) e 100% grátis e somente leitura!"
+    "Captura passiva de WebSockets JÁ ABERTOS (v4.2.8): mesmo se o Chrome/Tampermonkey injetar o bridge atrasado após o jogo já ter aberto o WebSocket, o novo observador passivo em `MessageEvent.prototype.data` captura a conexão ao vivo na hora (0 `ws.send`, 100% somente leitura) e ainda informa o exato `bootReadyState@ms` no diagnóstico!",
+    "Sincronização Multi-Mundos/Shards + Supersede de Bridge Antigo (v4.2.7): remove filtro rígido de URL do WebSocket, suporta `Blob`/zlib/8MB e resolve conflito entre Extensão e Tampermonkey!",
+    "Clareza total no XP/h com golpes fora da regra (`Selvagens na tela = 1`) + Modo Dividido Real (Split-Screen) — 100% grátis e somente leitura!"
   ]
 }
