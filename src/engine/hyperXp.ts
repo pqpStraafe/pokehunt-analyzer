@@ -7,6 +7,7 @@ import {
   calcFusionCost,
   calcHuntAtkStat,
   calcHuntHp,
+  checkRequiredStones,
   evoRoot,
   formatMonLabel,
   getLiveEvolutions,
@@ -15,6 +16,7 @@ import {
   isProtectedFusionFodder,
   maxFusionOf,
   tierOf,
+  xpForPokemonLevel,
 } from "./pokehuntMath";
 import { optimizeBenchForHunt, simulateTeamOnHunt } from "./simulator";
 import type {
@@ -27,13 +29,16 @@ import type {
   PlayerState,
   PokeMon,
   SpeciesData,
+  UpgradeCategory,
 } from "./types";
 
-// Resolve highest LIVE Kanto (dex <= 151) evolution reachable at targetLv AND owned `pokeState.pedras`!
+// Resolve highest LIVE Kanto (dex <= 151) evolution reachable at targetLv.
+// When `pedras` is provided AND `ignoreMissingStones` is false, filters by exact per-stone inventory!
 function resolveMaxKantoEvolutionAtLevel(
   speciesId: string,
   targetLv: number,
-  pedras?: EvolutionStoneMap
+  pedras?: EvolutionStoneMap,
+  ignoreMissingStones = false
 ): {
   species: SpeciesData;
   chain: string[];
@@ -55,11 +60,10 @@ function resolveMaxKantoEvolutionAtLevel(
   for (let i = 0; i < 3; i++) {
     const liveEvos = getLiveEvolutions(cur.id);
     if (liveEvos.length === 0) break;
-    // Filter by level AND by exact per-stone inventory (`pokeState.pedras[stoneKey]`, NEVER scalar sum!)
     const eligible = liveEvos.filter((e) => {
       if ((e.level ?? 1) > targetLv) return false;
       const stoneKey = getRequiredEvolutionStone(e.to);
-      if (stoneKey && pedras !== undefined) {
+      if (!ignoreMissingStones && stoneKey && pedras !== undefined) {
         const owned = pedras[stoneKey] ?? 0;
         const alreadyUsed = usedStoneCounts[stoneKey] ?? 0;
         if (owned < alreadyUsed + 1) return false;
@@ -115,8 +119,48 @@ function findSafeFusionFodder(
         tierOf(other) === t &&
         !isProtectedFusionFodder(other, listedSet)
     )
-    .sort((a, b) => a.lv - b.lv); // prefer lowest-level duplicate as fodder!
+    .sort((a, b) => a.lv - b.lv);
   return dupes[0] ?? null;
+}
+
+function findUnlockedMoveNames(spId: string, fromLv: number, toLv: number): string[] {
+  if (toLv <= fromLv) return [];
+  const sp = getSpecies(spId);
+  const learnset = sp.huntLearnset ?? sp.learnset ?? [];
+  const names: string[] = [];
+  for (const [lv, id] of [...learnset].sort((a, b) => a[0] - b[0])) {
+    if (lv > fromLv && lv <= toLv && id !== "tackle") {
+      const mv = DB.moves[id];
+      if (mv && (mv.targets >= 3 || mv.power >= 75) && !names.includes(mv.en)) {
+        names.push(mv.en);
+      }
+    }
+  }
+  return names.slice(0, 3);
+}
+
+function estimateFreeTrainHours(mon: PokeMon, targetLv: number, pokemonXpPerHour: number): number | null {
+  if (targetLv <= mon.lv || pokemonXpPerHour <= 0) return null;
+  const sp = getSpecies(mon.sp);
+  const curXp = Math.max(mon.xp ?? xpForPokemonLevel(sp.growth, mon.lv), xpForPokemonLevel(sp.growth, mon.lv));
+  const targetXp = xpForPokemonLevel(sp.growth, targetLv);
+  const diff = Math.max(0, targetXp - curXp);
+  if (diff <= 0) return null;
+  return Math.round((diff / pokemonXpPerHour) * 10) / 10;
+}
+
+function buildBestOwnedMap(allPokemon: PokeMon[], trainerLv: number) {
+  const map = new Map<string, { mon: PokeMon; ceilingPower: number; readyPower: number }>();
+  for (const m of allPokemon) {
+    const atCap: PokeMon = { ...m, lv: Math.min(100, Math.max(m.lv, trainerLv)) };
+    const ceilingPower = calcHuntAtkStat(atCap, undefined, trainerLv) * Math.sqrt(calcHuntHp(atCap, trainerLv));
+    const readyPower = calcHuntAtkStat(m, undefined, trainerLv) * Math.sqrt(calcHuntHp(m, trainerLv));
+    const prev = map.get(m.sp);
+    if (!prev || ceilingPower > prev.ceilingPower || (ceilingPower === prev.ceilingPower && readyPower > prev.readyPower)) {
+      map.set(m.sp, { mon: m, ceilingPower, readyPower });
+    }
+  }
+  return map;
 }
 
 export function computeHyperXpPlan(
@@ -135,6 +179,7 @@ export function computeHyperXpPlan(
       totalGainPct: 0,
       bestOverlevelHunt: null,
       topUpgrades: [],
+      allUpgrades: [],
       missingXpTargets: [],
     };
   }
@@ -151,30 +196,24 @@ export function computeHyperXpPlan(
   for (const h of overlevelHunts) testHuntMap.set(h.id, h);
   const testHunts = [...testHuntMap.values()];
 
-  const upgrades: HyperXpStep[] = [];
+  const strictTopUpgrades: HyperXpStep[] = [];
+  const allUpgradesMap = new Map<string, HyperXpStep>();
+  const addAllUpgrade = (step: HyperXpStep) => {
+    const prev = allUpgradesMap.get(step.id);
+    if (!prev || step.gainXpPerHour > prev.gainXpPerHour) {
+      allUpgradesMap.set(step.id, step);
+    }
+  };
 
   // =========================================================================
   // 0. TRACK STRONGEST ALREADY-OWNED MON PER TARGET SPECIES (1 species per team rule!)
   // =========================================================================
-  // In PokéHunt you can ONLY put 1 Pokémon of each species (`sp`) in your 6-slot team.
-  // Never recommend spending Rare Candies to create a duplicate of a species the player
-  // ALREADY owns at equal or higher power/tier/fusion!
   const listedSet = new Set(player.listedUids ?? []);
-  const bestOwnedBySpecies = new Map<string, { mon: PokeMon; ceilingPower: number; readyPower: number }>();
-  for (const m of allPokemon) {
-    const atCap: PokeMon = { ...m, lv: Math.min(100, Math.max(m.lv, trainerLv)) };
-    const ceilingPower = calcHuntAtkStat(atCap, undefined, trainerLv) * Math.sqrt(calcHuntHp(atCap, trainerLv));
-    const readyPower = calcHuntAtkStat(m, undefined, trainerLv) * Math.sqrt(calcHuntHp(m, trainerLv));
-    const prev = bestOwnedBySpecies.get(m.sp);
-    if (!prev || ceilingPower > prev.ceilingPower || (ceilingPower === prev.ceilingPower && readyPower > prev.readyPower)) {
-      bestOwnedBySpecies.set(m.sp, { mon: m, ceilingPower, readyPower });
-    }
-  }
+  const bestOwnedBySpecies = buildBestOwnedMap(allPokemon, trainerLv);
 
   // =========================================================================
-  // 1. SLEEPING CARRY SCANNER: Rare Candy to Trainer Cap + Kanto Evolve + Fuse
+  // 1. SLEEPING CARRY & LEVEL-UP SCANNER: Rare Candy to Cap + Kanto Evolve + Fuse
   // =========================================================================
-  // Deduplicate by species keeping strongest projected ceiling so duplicates don't crowd out the top 10!
   const carryBySpecies = new Map<
     string,
     {
@@ -184,11 +223,17 @@ export function computeHyperXpPlan(
       fodderUid: number | null;
       projectedMon: PokeMon;
       ceilingPower: number;
+      stonesOk: boolean;
     }
   >();
 
   for (const mon of allPokemon) {
-    const evo = resolveMaxKantoEvolutionAtLevel(mon.sp, trainerLv, player.pedras);
+    // First try evolutions with currently owned stones; if none, also preview stone/token evolutions!
+    const evoReady = resolveMaxKantoEvolutionAtLevel(mon.sp, trainerLv, player.pedras, false);
+    const evoPreview = resolveMaxKantoEvolutionAtLevel(mon.sp, trainerLv, player.pedras, true);
+    const evo = evoReady.species.id !== mon.sp ? evoReady : evoPreview;
+    const stonesOk = checkRequiredStones(evo.requiredStones, player.pedras).ok;
+
     const fodder = findSafeFusionFodder(mon, allPokemon, listedSet);
     const extraFu = fodder ? 1 : 0;
     const needsUpgrade = mon.lv < trainerLv || evo.species.id !== mon.sp || extraFu > 0;
@@ -204,11 +249,7 @@ export function computeHyperXpPlan(
     const ceilingPower =
       calcHuntAtkStat(projectedMon, undefined, trainerLv) * Math.sqrt(calcHuntHp(projectedMon, trainerLv));
 
-    // CRITICAL ANTI-WASTE GUARD: If player ALREADY owns a different specimen of the target species
-    // (e.g. already owns Magneton Tier A Nv 38), NEVER recommend raising a weaker/equal Magnemite B/A
-    // into a 2nd Magneton (only 1 of each species can be in the team!).
-    // Only allow replacing an existing specimen of the same species if the new one has >= 8% higher ceiling stats
-    // (e.g. replacing a Tier D/C with a Tier S / Shiny)!
+    // CRITICAL ANTI-WASTE GUARD (F1): never recommend raising a duplicate species unless >= 8% stronger ceiling!
     const existingTarget = bestOwnedBySpecies.get(evo.species.id);
     if (existingTarget && existingTarget.mon.uid !== mon.uid) {
       if (ceilingPower < existingTarget.ceilingPower * 1.08) {
@@ -225,20 +266,20 @@ export function computeHyperXpPlan(
         fodderUid: fodder?.uid ?? null,
         projectedMon,
         ceilingPower,
+        stonesOk,
       });
     }
   }
 
   const sleepingCarries = [...carryBySpecies.values()]
     .sort((a, b) => b.ceilingPower - a.ceilingPower)
-    .slice(0, 10);
+    .slice(0, 12);
 
   for (const cand of sleepingCarries) {
     const levelCandies = Math.max(0, trainerLv - cand.mon.lv);
     const nextFu = (cand.mon.fu ?? 0) + cand.extraFu;
     const fusionInfo = cand.extraFu > 0 ? calcFusionCost(nextFu) : { candies: 0, gold: 0, chancePct: 100 };
     const candiesNeeded = levelCandies + fusionInfo.candies;
-    // Exclude sacrificed fusion fodder from updatedRoster so it can NEVER appear as a phantom bench member!
     const updatedRoster = allPokemon
       .filter((m) => cand.fodderUid === null || m.uid !== cand.fodderUid)
       .map((m) => (m.uid === cand.mon.uid ? cand.projectedMon : m));
@@ -268,9 +309,7 @@ export function computeHyperXpPlan(
     const fullSim = simulateTeamOnHunt(bestHunt, [cand.projectedMon, ...optBench], 0, player);
     if (fullSim.risk === "alto" && bestRisk === "alto") continue;
 
-    // Apples-to-apples fairness check against phantom `gb: undefined` learnset inflation:
-    // If evolving clears `gb`, also compare against the current best lead (or existing same-species specimen)
-    // using the exact same `gb: undefined` learnset assumption so moveset RNG never creates fake "+13% XP/h" gains!
+    // Apples-to-apples fairness check against phantom `gb: undefined` learnset inflation
     let fairBaselineXp = currentBestXp;
     if (cand.evo.species.id !== cand.mon.sp) {
       const existingSame = bestOwnedBySpecies.get(cand.evo.species.id);
@@ -306,20 +345,20 @@ export function computeHyperXpPlan(
     const gainXp = fullSim.trainerXpPerHour - fairBaselineXp;
     const gainPct = fairBaselineXp > 0 ? Math.round((gainXp / fairBaselineXp) * 1000) / 10 : 0;
 
-    if (gainPct >= 4) {
+    if (gainPct >= 1.0 || gainXp >= 2500) {
+      const evolves = cand.evo.species.id !== cand.mon.sp;
       const steps: string[] = [];
-      // ALWAYS fuse BEFORE evolving if species will change (otherwise duplicate species no longer match!)
       if (cand.extraFu > 0) {
         steps.push(
-          `Funda ${formatMonLabel(cand.mon)} para Fusão ${nextFu} (${fusionInfo.candies} candies + ${fusionInfo.gold.toLocaleString("pt-BR")} PG · ${fusionInfo.chancePct}% chance, antes de evoluir)`
+          `Funda ${formatMonLabel(cand.mon)} para Fusão +${nextFu} (${fusionInfo.candies} candies + ${fusionInfo.gold.toLocaleString("pt-BR")} PG · ${fusionInfo.chancePct}% chance${evolves ? ", antes de evoluir" : ""})`
         );
       }
       if (levelCandies > 0) {
         steps.push(
-          `Use ${levelCandies} Rare ${levelCandies === 1 ? "Candy" : "Candies"} em ${formatMonLabel(cand.mon)} (Nv ${cand.mon.lv} → ${trainerLv})`
+          `Suba ${formatMonLabel(cand.mon)} do Nv ${cand.mon.lv} → ${trainerLv} (${levelCandies} Rare ${levelCandies === 1 ? "Candy" : "Candies"} ou treinando em campo)`
         );
       }
-      if (cand.evo.species.id !== cand.mon.sp) {
+      if (evolves) {
         const stoneNames = cand.evo.requiredStones.map((k) => STONE_LABEL_PT[k]).join(" + ");
         const reqSuffix = stoneNames ? ` (usa ${stoneNames})` : "";
         steps.push(`Evolua ${cand.evo.chain.join(" → ")}${reqSuffix}`);
@@ -327,21 +366,45 @@ export function computeHyperXpPlan(
       steps.push(`Coloque em campo em ${bestHunt.name}`);
 
       const titleParts: string[] = [];
-      if (levelCandies > 0) titleParts.push(`+${levelCandies} Rare Candies`);
-      if (cand.evo.species.id !== cand.mon.sp) titleParts.push(`Evoluir → ${cand.evo.species.name}`);
-      if (cand.extraFu > 0) titleParts.push(`Fusão ${nextFu} (${fusionInfo.chancePct}%)`);
+      if (levelCandies > 0) titleParts.push(`Nv ${cand.mon.lv} → ${trainerLv}`);
+      if (evolves) titleParts.push(`Evoluir → ${cand.evo.species.name}`);
+      if (cand.extraFu > 0) titleParts.push(`Fusão +${nextFu} (${fusionInfo.chancePct}%)`);
+
+      const unlockedMoves = findUnlockedMoveNames(cand.evo.species.id, cand.mon.lv, trainerLv);
+      const unlocksNote =
+        unlockedMoves.length > 0 ? `Libera ${unlockedMoves.join(", ")}` : undefined;
+      const trainHoursFree =
+        levelCandies > 0 ? estimateFreeTrainHours(cand.mon, trainerLv, fullSim.pokemonXpPerHour || currentBest.pokemonXpPerHour) : null;
 
       const missingCandies = Math.max(0, candiesNeeded - player.rareCandies);
+      const category: UpgradeCategory =
+        cand.extraFu > 0 && levelCandies === 0 && !evolves
+          ? "fusao"
+          : evolves
+            ? "evolucao"
+            : "nivel";
 
-      upgrades.push({
+      const stepObj: HyperXpStep = {
         id: `carry-${cand.mon.uid}`,
-        kind: cand.extraFu > 0 && levelCandies === 0 ? "fusion_power" : "carry_candy",
+        kind:
+          category === "fusao"
+            ? "fusion_power"
+            : category === "nivel"
+              ? "level_up"
+              : "carry_candy",
+        category,
         title: `${formatMonLabel(cand.mon)} (${tierOf(cand.mon)}): ${titleParts.join(" + ")}`,
         subtitle: `Em campo em ${bestHunt.name} (Nv ${bestHunt.listLv}${bestHunt.calcLv > trainerLv ? ` · +${Math.min(20, (bestHunt.calcLv - trainerLv) * 4)}% bônus de nível!` : ""})`,
         mon: cand.mon,
         fromSpeciesId: cand.mon.sp,
         toSpeciesId: cand.evo.species.id,
+        fromLv: cand.mon.lv,
         targetLv: Math.min(100, Math.max(cand.mon.lv, trainerLv)),
+        fromFu: cand.mon.fu ?? 0,
+        targetFu: nextFu,
+        fusionChancePct: cand.extraFu > 0 ? fusionInfo.chancePct : undefined,
+        trainHoursFree,
+        unlocksNote,
         evolveChain: cand.evo.chainIds,
         requiredStones: cand.evo.requiredStones,
         fodderUid: cand.fodderUid,
@@ -362,7 +425,124 @@ export function computeHyperXpPlan(
         gainPct,
         roiPerCandy: candiesNeeded > 0 ? Math.round(gainXp / candiesNeeded) : gainXp,
         steps,
-      });
+      };
+      addAllUpgrade(stepObj);
+      if (gainPct >= 4 && cand.stonesOk) {
+        strictTopUpgrades.push(stepObj);
+      }
+    }
+  }
+
+  // =========================================================================
+  // 1B. ACTIVE LEAD & TOP CAPPED CARRIES: NEXT FUSION (+1..+10) & REFINEMENT (Lv 100)
+  // =========================================================================
+  {
+    const lead = currentBest.lead;
+    const curFu = lead.fu ?? 0;
+    const maxFu = maxFusionOf(lead);
+    if (curFu < maxFu && !allUpgradesMap.has(`carry-${lead.uid}`)) {
+      const nextFu = curFu + 1;
+      const fodder = findSafeFusionFodder(lead, allPokemon, listedSet);
+      const fusionInfo = calcFusionCost(nextFu);
+      const fusedLead: PokeMon = { ...lead, fu: nextFu };
+      const simFused = simulateTeamOnHunt(
+        currentBest.hunt,
+        [fusedLead, ...currentBest.bench.map((b) => b.mon)],
+        0,
+        player
+      );
+      const gainXp = simFused.trainerXpPerHour - currentBestXp;
+      const gainPct = currentBestXp > 0 ? Math.round((gainXp / currentBestXp) * 1000) / 10 : 0;
+      if (gainPct >= 0.5 || gainXp >= 1500) {
+        const missingCandies = Math.max(0, fusionInfo.candies - player.rareCandies);
+        const tier = tierOf(lead);
+        const stepObj: HyperXpStep = {
+          id: `lead-fuse-${lead.uid}`,
+          kind: "fusion_power",
+          category: "fusao",
+          title: `Fusão +${curFu} → +${nextFu} no ${formatMonLabel(lead)} (${tier})`,
+          subtitle: `${currentBest.hunt.name} · +5% em todos os stats (${fusionInfo.chancePct}% de chance)`,
+          mon: lead,
+          fromSpeciesId: lead.sp,
+          toSpeciesId: lead.sp,
+          fromLv: lead.lv,
+          targetLv: lead.lv,
+          fromFu: curFu,
+          targetFu: nextFu,
+          fusionChancePct: fusionInfo.chancePct,
+          fodderMissing: !fodder,
+          fodderUid: fodder?.uid ?? null,
+          fusionCandies: fusionInfo.candies,
+          fusionGold: fusionInfo.gold,
+          candiesNeeded: fusionInfo.candies,
+          candiesOwned: player.rareCandies,
+          goldCostToBuyCandies: missingCandies * RARE_CANDY_GOLD_PRICE + fusionInfo.gold,
+          recommendedTeamUids: [lead.uid, ...currentBest.bench.map((b) => b.mon.uid)],
+          recommendedLeadUid: lead.uid,
+          targetHuntId: currentBest.hunt.id,
+          targetHuntName: currentBest.hunt.name,
+          beforeXpPerHour: currentBestXp,
+          afterXpPerHour: simFused.trainerXpPerHour,
+          gainXpPerHour: gainXp,
+          gainPct,
+          roiPerCandy: fusionInfo.candies > 0 ? Math.round(gainXp / fusionInfo.candies) : gainXp,
+          unlocksNote: fodder
+            ? "Cópia segura já disponível no PC!"
+            : `Precisa de 1 cópia ${getSpecies(lead.sp).name} ${tier} +${curFu}`,
+          steps: [
+            fodder
+              ? `Você já tem cópia segura (${formatMonLabel(fodder)} Nv ${fodder.lv}) pronta para fundir!`
+              : `Capture ou compre 1 cópia ${getSpecies(lead.sp).name} Tier ${tier}${curFu > 0 ? ` +${curFu}` : ""} para usar como material.`,
+            `Funda ${formatMonLabel(lead)} para +${nextFu} no Laboratório (${fusionInfo.candies} candies + ${fusionInfo.gold.toLocaleString("pt-BR")} PG · ${fusionInfo.chancePct}% chance).`,
+          ],
+        };
+        addAllUpgrade(stepObj);
+        if (fodder && gainPct >= 2.5) {
+          strictTopUpgrades.push(stepObj);
+        }
+      }
+    }
+
+    // Endgame Lv 100 Refinement (+1 -> +3 base stats across all attributes)
+    if (trainerLv >= 100 && lead.lv >= 100 && (lead.rf ?? 0) < 999) {
+      const curRf = lead.rf ?? 0;
+      const nextRf = curRf + 1;
+      const refLead: PokeMon = { ...lead, rf: nextRf };
+      const simRef = simulateTeamOnHunt(
+        currentBest.hunt,
+        [refLead, ...currentBest.bench.map((b) => b.mon)],
+        0,
+        player
+      );
+      const gainXp = simRef.trainerXpPerHour - currentBestXp;
+      const gainPct = currentBestXp > 0 ? Math.round((gainXp / currentBestXp) * 1000) / 10 : 0;
+      if (gainPct >= 0.4 || gainXp >= 1500) {
+        addAllUpgrade({
+          id: `lead-refine-${lead.uid}`,
+          kind: "refine_power",
+          category: "refino",
+          title: `Refinamento +${curRf} → +${nextRf} no ${formatMonLabel(lead)} (Nv 100)`,
+          subtitle: `${currentBest.hunt.name} · +3 em todos os status base (garantido)`,
+          mon: lead,
+          fromSpeciesId: lead.sp,
+          toSpeciesId: lead.sp,
+          fromLv: lead.lv,
+          targetLv: lead.lv,
+          fromRf: curRf,
+          targetRf: nextRf,
+          candiesNeeded: 0,
+          candiesOwned: player.rareCandies,
+          goldCostToBuyCandies: 0,
+          targetHuntId: currentBest.hunt.id,
+          targetHuntName: currentBest.hunt.name,
+          beforeXpPerHour: currentBestXp,
+          afterXpPerHour: simRef.trainerXpPerHour,
+          gainXpPerHour: gainXp,
+          gainPct,
+          roiPerCandy: gainXp,
+          steps: [`Refine ${formatMonLabel(lead)} (+${curRf} → +${nextRf}) para acelerar ${currentBest.hunt.name}.`],
+        });
+      }
     }
   }
 
@@ -371,12 +551,14 @@ export function computeHyperXpPlan(
   // =========================================================================
   const benchEvoByTargetSpecies = new Map<
     string,
-    { mon: PokeMon; evo: ReturnType<typeof resolveMaxKantoEvolutionAtLevel>; jump: number; candiesNeeded: number }
+    { mon: PokeMon; evo: ReturnType<typeof resolveMaxKantoEvolutionAtLevel>; jump: number; candiesNeeded: number; stonesOk: boolean }
   >();
 
   for (const mon of allPokemon) {
     const sp = getSpecies(mon.sp);
-    const evo = resolveMaxKantoEvolutionAtLevel(mon.sp, trainerLv, player.pedras);
+    const evoReady = resolveMaxKantoEvolutionAtLevel(mon.sp, trainerLv, player.pedras, false);
+    const evoPreview = resolveMaxKantoEvolutionAtLevel(mon.sp, trainerLv, player.pedras, true);
+    const evo = evoReady.species.id !== mon.sp ? evoReady : evoPreview;
     if (evo.species.id === mon.sp) continue;
     // NEVER recommend evolving a bench Pokémon into a species ALREADY owned or already active as Lead!
     if (evo.species.id === currentBest.lead.sp) continue;
@@ -387,17 +569,23 @@ export function computeHyperXpPlan(
     const weight = evo.species.passive?.k === "xp" ? 3 : evo.species.passive?.k === "forca" ? 2 : 1;
     const jump = (nextP - curP) * weight;
     const candiesNeeded = Math.max(0, evo.minLevelRequired - mon.lv);
+    const stonesOk = checkRequiredStones(evo.requiredStones, player.pedras).ok;
     const prev = benchEvoByTargetSpecies.get(evo.species.id);
-    if (!prev || candiesNeeded < prev.candiesNeeded || (candiesNeeded === prev.candiesNeeded && mon.lv > prev.mon.lv)) {
-      benchEvoByTargetSpecies.set(evo.species.id, { mon, evo, jump, candiesNeeded });
+    if (
+      !prev ||
+      (stonesOk && !prev.stonesOk) ||
+      (stonesOk === prev.stonesOk &&
+        (candiesNeeded < prev.candiesNeeded || (candiesNeeded === prev.candiesNeeded && mon.lv > prev.mon.lv)))
+    ) {
+      benchEvoByTargetSpecies.set(evo.species.id, { mon, evo, jump, candiesNeeded, stonesOk });
     }
   }
 
   const benchEvoCandidates = [...benchEvoByTargetSpecies.values()]
     .sort((a, b) => b.jump - a.jump || a.candiesNeeded - b.candiesNeeded)
-    .slice(0, 12);
+    .slice(0, 14);
 
-  for (const { mon, evo, candiesNeeded } of benchEvoCandidates) {
+  for (const { mon, evo, candiesNeeded, stonesOk } of benchEvoCandidates) {
     const upgradedMon: PokeMon = {
       ...mon,
       sp: evo.species.id,
@@ -418,7 +606,7 @@ export function computeHyperXpPlan(
     const gainXp = sim.trainerXpPerHour - currentBestXp;
     const gainPct = currentBestXp > 0 ? Math.round((gainXp / currentBestXp) * 1000) / 10 : 0;
 
-    if (gainPct >= 1.5) {
+    if (gainPct >= 0.4 || gainXp >= 1200) {
       const spFrom = getSpecies(mon.sp);
       const passiveLabel = evo.species.passive
         ? `${PASSIVE_SHORT_PT[evo.species.passive.k]} ${spFrom.passive?.v ?? 0}% → ${evo.species.passive.v}%`
@@ -433,15 +621,16 @@ export function computeHyperXpPlan(
       steps.push(`Coloque no banco em ${currentBest.hunt.name}`);
 
       const missingCandies = Math.max(0, candiesNeeded - player.rareCandies);
-
-      upgrades.push({
+      const stepObj: HyperXpStep = {
         id: `bench-evo-${mon.uid}`,
         kind: "bench_evolve",
+        category: "banco",
         title: `Banco: evoluir ${formatMonLabel(mon)} → ${evo.species.name}`,
         subtitle: `Sobe passiva (${passiveLabel}) e fortalece o banco de ${currentBest.hunt.name}`,
         mon,
         fromSpeciesId: mon.sp,
         toSpeciesId: evo.species.id,
+        fromLv: mon.lv,
         targetLv: Math.min(100, Math.max(mon.lv, evo.minLevelRequired)),
         evolveChain: evo.chainIds,
         requiredStones: evo.requiredStones,
@@ -462,13 +651,21 @@ export function computeHyperXpPlan(
         gainXpPerHour: gainXp,
         gainPct,
         roiPerCandy: candiesNeeded > 0 ? Math.round(gainXp / candiesNeeded) : gainXp,
+        unlocksNote: passiveLabel,
         steps,
-      });
+      };
+      addAllUpgrade(stepObj);
+      if (gainPct >= 1.5 && stonesOk) {
+        strictTopUpgrades.push(stepObj);
+      }
     }
   }
 
-  upgrades.sort((a, b) => b.gainXpPerHour - a.gainXpPerHour);
-  const topUpgrades = upgrades.slice(0, 5);
+  strictTopUpgrades.sort((a, b) => b.gainXpPerHour - a.gainXpPerHour);
+  const topUpgrades = strictTopUpgrades.slice(0, 5);
+  const allUpgrades = [...allUpgradesMap.values()]
+    .sort((a, b) => b.gainXpPerHour - a.gainXpPerHour)
+    .slice(0, 15);
 
   // =========================================================================
   // 3. BEST OVERLEVEL BONUS HUNT (+4% to +20% XP bonus, open game only!)
@@ -522,7 +719,6 @@ export function computeHyperXpPlan(
 
   const missingXpTargets: HyperXpPlan["missingXpTargets"] = [];
   for (const t of metaTargets) {
-    // Skip if player already owns ANY stage of that evolutionary family!
     if (ownedRoots.has(evoRoot(t.id))) continue;
     const sp = SPECIES_MAP.get(t.id);
     if (!sp) continue;
@@ -532,7 +728,7 @@ export function computeHyperXpPlan(
         speciesId: t.id,
         name: sp.name,
         why: t.why,
-        estimatedGainPct: 10, // +10% Rare Candy chance from bench
+        estimatedGainPct: 10,
       });
       continue;
     }
@@ -563,18 +759,285 @@ export function computeHyperXpPlan(
   }
   missingXpTargets.sort((a, b) => b.estimatedGainPct - a.estimatedGainPct);
 
-  const projectedMaxXp = Math.max(currentBestXp, topUpgrades[0]?.afterXpPerHour ?? currentBestXp);
+  const bestProjected = Math.max(
+    currentBestXp,
+    topUpgrades[0]?.afterXpPerHour ?? currentBestXp,
+    allUpgrades[0]?.afterXpPerHour ?? currentBestXp
+  );
   const totalGainPct =
     currentBestXp > 0
-      ? Math.round(((projectedMaxXp - currentBestXp) / currentBestXp) * 1000) / 10
+      ? Math.round(((bestProjected - currentBestXp) / currentBestXp) * 1000) / 10
       : 0;
 
   return {
     currentBestXpPerHour: currentBestXp,
-    projectedMaxXpPerHour: projectedMaxXp,
+    projectedMaxXpPerHour: bestProjected,
     totalGainPct,
     bestOverlevelHunt,
     topUpgrades,
+    allUpgrades,
     missingXpTargets: missingXpTargets.slice(0, 4),
   };
+}
+
+/**
+ * On-demand upgrades tailored specifically for the hunt currently viewed in HuntView:
+ * level-up lead to trainer cap, next fusion/refinement on lead, leveling/evolving a PC carry
+ * to take over THIS hunt, or evolving a bench Pokémon on THIS hunt!
+ */
+export function computeHuntSpecificUpgrades(
+  analysis: HuntAnalysis,
+  player: PlayerState,
+  benchPolicy: BenchPolicy
+): HyperXpStep[] {
+  const allPokemon = [...player.party, ...player.box];
+  if (allPokemon.length === 0) return [];
+
+  const hunt = analysis.hunt;
+  const lead = analysis.lead;
+  const benchMons = analysis.bench.map((b) => b.mon);
+  const baseXp = analysis.trainerXpPerHour;
+  if (baseXp <= 0) return [];
+
+  const trainerLv = Math.min(100, player.trainerLevel);
+  const listedSet = new Set(player.listedUids ?? []);
+  const bestOwnedBySpecies = buildBestOwnedMap(allPokemon, trainerLv);
+  const results: HyperXpStep[] = [];
+
+  // 1. Level-up THIS hunt's lead to trainer cap (when below cap!)
+  if (lead.lv < trainerLv) {
+    const levelCandies = trainerLv - lead.lv;
+    const leveledLead: PokeMon = { ...lead, lv: trainerLv };
+    const sim = simulateTeamOnHunt(hunt, [leveledLead, ...benchMons], 0, player);
+    const gainXp = sim.trainerXpPerHour - baseXp;
+    const gainPct = Math.round((gainXp / baseXp) * 1000) / 10;
+    if (gainXp >= 1000 || gainPct >= 0.5) {
+      const missingCandies = Math.max(0, levelCandies - player.rareCandies);
+      const unlockedMoves = findUnlockedMoveNames(lead.sp, lead.lv, trainerLv);
+      const trainHoursFree = estimateFreeTrainHours(lead, trainerLv, analysis.pokemonXpPerHour || sim.pokemonXpPerHour);
+      results.push({
+        id: `hunt-lv-${hunt.id}-${lead.uid}`,
+        kind: "level_up",
+        category: "nivel",
+        forCurrentHunt: true,
+        title: `Upar ${formatMonLabel(lead)}: Nv ${lead.lv} → ${trainerLv}`,
+        subtitle: `Titular em ${hunt.name}${unlockedMoves.length > 0 ? ` · Libera ${unlockedMoves.join(", ")}` : ""}`,
+        mon: lead,
+        fromSpeciesId: lead.sp,
+        toSpeciesId: lead.sp,
+        fromLv: lead.lv,
+        targetLv: trainerLv,
+        trainHoursFree,
+        unlocksNote: unlockedMoves.length > 0 ? `Libera ${unlockedMoves.join(", ")}` : undefined,
+        candiesNeeded: levelCandies,
+        candiesOwned: player.rareCandies,
+        goldCostToBuyCandies: missingCandies * RARE_CANDY_GOLD_PRICE,
+        targetHuntId: hunt.id,
+        targetHuntName: hunt.name,
+        beforeXpPerHour: baseXp,
+        afterXpPerHour: sim.trainerXpPerHour,
+        gainXpPerHour: gainXp,
+        gainPct,
+        roiPerCandy: Math.round(gainXp / levelCandies),
+        steps: [
+          `Suba ${formatMonLabel(lead)} do Nv ${lead.lv} → ${trainerLv} (${levelCandies} Rare Candies${trainHoursFree ? ` ou ~${trainHoursFree}h treinando em campo` : ""}).`,
+        ],
+      });
+    }
+  }
+
+  // 2. Next Fusion (+1) on THIS hunt's lead
+  const curFu = lead.fu ?? 0;
+  if (curFu < maxFusionOf(lead)) {
+    const nextFu = curFu + 1;
+    const fodder = findSafeFusionFodder(lead, allPokemon, listedSet);
+    const fusionInfo = calcFusionCost(nextFu);
+    const fusedLead: PokeMon = { ...lead, fu: nextFu };
+    const sim = simulateTeamOnHunt(hunt, [fusedLead, ...benchMons], 0, player);
+    const gainXp = sim.trainerXpPerHour - baseXp;
+    const gainPct = Math.round((gainXp / baseXp) * 1000) / 10;
+    if (gainXp >= 1000 || gainPct >= 0.4) {
+      const missingCandies = Math.max(0, fusionInfo.candies - player.rareCandies);
+      const tier = tierOf(lead);
+      results.push({
+        id: `hunt-fuse-${hunt.id}-${lead.uid}`,
+        kind: "fusion_power",
+        category: "fusao",
+        forCurrentHunt: true,
+        title: `Fusão +${curFu} → +${nextFu} no ${formatMonLabel(lead)} (${tier})`,
+        subtitle: `Em ${hunt.name} · +5% em todos os stats (${fusionInfo.chancePct}% chance)`,
+        mon: lead,
+        fromSpeciesId: lead.sp,
+        toSpeciesId: lead.sp,
+        fromLv: lead.lv,
+        targetLv: lead.lv,
+        fromFu: curFu,
+        targetFu: nextFu,
+        fusionChancePct: fusionInfo.chancePct,
+        fodderMissing: !fodder,
+        fodderUid: fodder?.uid ?? null,
+        fusionCandies: fusionInfo.candies,
+        fusionGold: fusionInfo.gold,
+        candiesNeeded: fusionInfo.candies,
+        candiesOwned: player.rareCandies,
+        goldCostToBuyCandies: missingCandies * RARE_CANDY_GOLD_PRICE + fusionInfo.gold,
+        targetHuntId: hunt.id,
+        targetHuntName: hunt.name,
+        beforeXpPerHour: baseXp,
+        afterXpPerHour: sim.trainerXpPerHour,
+        gainXpPerHour: gainXp,
+        gainPct,
+        roiPerCandy: fusionInfo.candies > 0 ? Math.round(gainXp / fusionInfo.candies) : gainXp,
+        unlocksNote: fodder
+          ? "Cópia segura já no PC!"
+          : `Precisa 1 cópia ${getSpecies(lead.sp).name} ${tier} +${curFu}`,
+        steps: [
+          fodder
+            ? `Funda com ${formatMonLabel(fodder)} Nv ${fodder.lv} (${fusionInfo.candies} candies + ${fusionInfo.gold.toLocaleString("pt-BR")} PG · ${fusionInfo.chancePct}%).`
+            : `Capture/compre 1 cópia ${getSpecies(lead.sp).name} ${tier} +${curFu} e funda (${fusionInfo.candies} candies + ${fusionInfo.gold.toLocaleString("pt-BR")} PG · ${fusionInfo.chancePct}%).`,
+        ],
+      });
+    }
+  }
+
+  // 3. Level-up / Evolve top 5 PC carries to take over THIS hunt!
+  const pcCarryMap = new Map<
+    string,
+    { mon: PokeMon; evo: ReturnType<typeof resolveMaxKantoEvolutionAtLevel>; projected: PokeMon; power: number }
+  >();
+  for (const mon of allPokemon) {
+    if (mon.uid === lead.uid) continue;
+    const evoReady = resolveMaxKantoEvolutionAtLevel(mon.sp, trainerLv, player.pedras, false);
+    const evoPreview = resolveMaxKantoEvolutionAtLevel(mon.sp, trainerLv, player.pedras, true);
+    const evo = evoReady.species.id !== mon.sp ? evoReady : evoPreview;
+    if (mon.lv >= trainerLv && evo.species.id === mon.sp) continue;
+
+    const projected: PokeMon = {
+      ...mon,
+      sp: evo.species.id,
+      lv: Math.min(100, Math.max(mon.lv, trainerLv)),
+      gb: evo.species.id !== mon.sp ? undefined : mon.gb,
+    };
+    const power = calcHuntAtkStat(projected, undefined, trainerLv) * Math.sqrt(calcHuntHp(projected, trainerLv));
+    const existingTarget = bestOwnedBySpecies.get(evo.species.id);
+    if (existingTarget && existingTarget.mon.uid !== mon.uid && power < existingTarget.ceilingPower * 1.08) {
+      continue;
+    }
+    const prev = pcCarryMap.get(evo.species.id);
+    if (!prev || power > prev.power) {
+      pcCarryMap.set(evo.species.id, { mon, evo, projected, power });
+    }
+  }
+  const pcTop = [...pcCarryMap.values()].sort((a, b) => b.power - a.power).slice(0, 6);
+  for (const { mon, evo, projected } of pcTop) {
+    const updatedRoster = allPokemon.map((m) => (m.uid === mon.uid ? projected : m));
+    const optBench = optimizeBenchForHunt(hunt, projected, updatedRoster, player, "trainer_xp", benchPolicy);
+    const sim = simulateTeamOnHunt(hunt, [projected, ...optBench], 0, player);
+    if (sim.risk === "alto") continue;
+    const gainXp = sim.trainerXpPerHour - baseXp;
+    const gainPct = Math.round((gainXp / baseXp) * 1000) / 10;
+    if (gainPct >= 1.5 || gainXp >= 3000) {
+      const levelCandies = Math.max(0, trainerLv - mon.lv);
+      const missingCandies = Math.max(0, levelCandies - player.rareCandies);
+      const evolves = evo.species.id !== mon.sp;
+      const unlockedMoves = findUnlockedMoveNames(evo.species.id, mon.lv, trainerLv);
+      const trainHoursFree =
+        levelCandies > 0 ? estimateFreeTrainHours(mon, trainerLv, sim.pokemonXpPerHour || analysis.pokemonXpPerHour) : null;
+      results.push({
+        id: `hunt-pc-${hunt.id}-${mon.uid}`,
+        kind: evolves ? "carry_candy" : "level_up",
+        category: evolves ? "evolucao" : "nivel",
+        forCurrentHunt: true,
+        title: `${formatMonLabel(mon)} (${tierOf(mon)}): ${levelCandies > 0 ? `Nv ${mon.lv} → ${trainerLv}` : ""}${levelCandies > 0 && evolves ? " + " : ""}${evolves ? `Evoluir → ${evo.species.name}` : ""}`,
+        subtitle: `Assume o campo em ${hunt.name} no lugar de ${analysis.leadSpecies.name}`,
+        mon,
+        fromSpeciesId: mon.sp,
+        toSpeciesId: evo.species.id,
+        fromLv: mon.lv,
+        targetLv: trainerLv,
+        trainHoursFree,
+        unlocksNote: unlockedMoves.length > 0 ? `Libera ${unlockedMoves.join(", ")}` : undefined,
+        evolveChain: evo.chainIds,
+        requiredStones: evo.requiredStones,
+        needsStone: evo.needsStone,
+        needsToken: evo.needsToken,
+        candiesNeeded: levelCandies,
+        candiesOwned: player.rareCandies,
+        goldCostToBuyCandies: missingCandies * RARE_CANDY_GOLD_PRICE,
+        targetHuntId: hunt.id,
+        targetHuntName: hunt.name,
+        beforeXpPerHour: baseXp,
+        afterXpPerHour: sim.trainerXpPerHour,
+        gainXpPerHour: gainXp,
+        gainPct,
+        roiPerCandy: levelCandies > 0 ? Math.round(gainXp / levelCandies) : gainXp,
+        steps: [
+          ...(levelCandies > 0 ? [`Suba ${formatMonLabel(mon)} do Nv ${mon.lv} → ${trainerLv} (${levelCandies} candies).`] : []),
+          ...(evolves ? [`Evolua ${evo.chain.join(" → ")}.`] : []),
+          `Coloque em campo em ${hunt.name}.`,
+        ],
+      });
+    }
+  }
+
+  // 4. Evolve any bench Pokémon currently on THIS hunt
+  for (const bm of benchMons) {
+    const sp = getSpecies(bm.sp);
+    const evoReady = resolveMaxKantoEvolutionAtLevel(bm.sp, trainerLv, player.pedras, false);
+    const evoPreview = resolveMaxKantoEvolutionAtLevel(bm.sp, trainerLv, player.pedras, true);
+    const evo = evoReady.species.id !== bm.sp ? evoReady : evoPreview;
+    if (evo.species.id === bm.sp || evo.species.id === lead.sp || bestOwnedBySpecies.has(evo.species.id)) continue;
+    if ((evo.species.passive?.v ?? 0) <= (sp.passive?.v ?? 0)) continue;
+
+    const upgradedBench: PokeMon = {
+      ...bm,
+      sp: evo.species.id,
+      lv: Math.min(100, Math.max(bm.lv, evo.minLevelRequired)),
+    };
+    const nextBench = benchMons.map((m) => (m.uid === bm.uid ? upgradedBench : m));
+    const sim = simulateTeamOnHunt(hunt, [lead, ...nextBench], 0, player);
+    const gainXp = sim.trainerXpPerHour - baseXp;
+    const gainPct = Math.round((gainXp / baseXp) * 1000) / 10;
+    if (gainPct >= 0.3 || gainXp >= 800) {
+      const candiesNeeded = Math.max(0, evo.minLevelRequired - bm.lv);
+      const missingCandies = Math.max(0, candiesNeeded - player.rareCandies);
+      const passiveLabel = evo.species.passive
+        ? `${PASSIVE_SHORT_PT[evo.species.passive.k]} ${sp.passive?.v ?? 0}% → ${evo.species.passive.v}%`
+        : "passiva melhorada";
+      results.push({
+        id: `hunt-bench-${hunt.id}-${bm.uid}`,
+        kind: "bench_evolve",
+        category: "banco",
+        forCurrentHunt: true,
+        title: `Banco: evoluir ${formatMonLabel(bm)} → ${evo.species.name}`,
+        subtitle: `Em ${hunt.name} · ${passiveLabel}`,
+        mon: bm,
+        fromSpeciesId: bm.sp,
+        toSpeciesId: evo.species.id,
+        fromLv: bm.lv,
+        targetLv: Math.min(100, Math.max(bm.lv, evo.minLevelRequired)),
+        evolveChain: evo.chainIds,
+        requiredStones: evo.requiredStones,
+        needsStone: evo.needsStone,
+        needsToken: evo.needsToken,
+        candiesNeeded,
+        candiesOwned: player.rareCandies,
+        goldCostToBuyCandies: missingCandies * RARE_CANDY_GOLD_PRICE,
+        targetHuntId: hunt.id,
+        targetHuntName: hunt.name,
+        beforeXpPerHour: baseXp,
+        afterXpPerHour: sim.trainerXpPerHour,
+        gainXpPerHour: gainXp,
+        gainPct,
+        roiPerCandy: candiesNeeded > 0 ? Math.round(gainXp / candiesNeeded) : gainXp,
+        unlocksNote: passiveLabel,
+        steps: [
+          ...(candiesNeeded > 0 ? [`Use ${candiesNeeded} candies em ${formatMonLabel(bm)} (Nv ${bm.lv} → ${evo.minLevelRequired}).`] : []),
+          `Evolua ${evo.chain.join(" → ")} (${passiveLabel}).`,
+        ],
+      });
+    }
+  }
+
+  return results.sort((a, b) => b.gainXpPerHour - a.gainXpPerHour).slice(0, 8);
 }

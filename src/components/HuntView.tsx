@@ -23,6 +23,7 @@ import {
 } from "lucide-react";
 import { BALL_META, evaluateBalls, formatBallRuleSummary } from "../engine/ballAdvisor";
 import { summarizeSessionCaptures } from "../engine/captureAdvisor";
+import { computeHuntSpecificUpgrades } from "../engine/hyperXp";
 import {
   recordManualMapCalibration,
   removeMapCalibration,
@@ -31,8 +32,10 @@ import type { CaptureEventRecord } from "../engine/liveMetaTypes";
 import {
   HUNT_MAP,
   SPECIES_MAP,
+  STONE_LABEL_PT,
   TYPE_PT,
   calcPokehuntForce,
+  checkRequiredStones,
   effectiveLevelOf,
   formatMonLabel,
   getSpriteUrl,
@@ -89,6 +92,7 @@ interface Props {
   showAllHunts: boolean;
   onToggleShowAll: (show: boolean) => void;
   onOpenPlanTab: () => void;
+  onSimulateMon?: (uid: number, huntId?: string) => void;
 }
 
 const GOAL_LABELS: { id: OptimizeGoal; label: string }[] = [
@@ -192,6 +196,7 @@ export const HuntView: React.FC<Props> = ({
   showAllHunts,
   onToggleShowAll,
   onOpenPlanTab,
+  onSimulateMon,
 }) => {
   const [browsingList, setBrowsingList] = useState(false);
   const [viewingCurrentSetup, setViewingCurrentSetup] = useState(false);
@@ -206,6 +211,7 @@ export const HuntView: React.FC<Props> = ({
   const [moodFilter, setMoodFilter] = useState("all");
   const [listLimit, setListLimit] = useState(80);
   const [footerTab, setFooterTab] = useState<"moves" | "reforcos" | "potions" | "bolas" | "spawns">("moves");
+  const [upgradeFilter, setUpgradeFilter] = useState<"all" | "nivel" | "evolucao" | "fusao" | "banco">("all");
 
   const activeAnalysis =
     viewingCurrentSetup && currentSetupAnalysis ? currentSetupAnalysis : propActiveAnalysis;
@@ -241,6 +247,28 @@ export const HuntView: React.FC<Props> = ({
         : [],
     [footerTab, activeAnalysis, player, goal]
   );
+
+  // Lazy-computed level-up / evolution / fusion / bench upgrades for THIS hunt + account-wide breakthroughs!
+  const combinedUpgrades = useMemo(() => {
+    const accountList = hyperPlan.allUpgrades ?? hyperPlan.topUpgrades;
+    if (footerTab !== "reforcos" || !activeAnalysis) return accountList;
+    const huntSpecific = computeHuntSpecificUpgrades(activeAnalysis, player, benchPolicy);
+    const merged = [...huntSpecific];
+    const seenKeys = new Set(
+      huntSpecific.map((u) => `${u.mon?.uid ?? u.id}:${u.category ?? u.kind}:${u.toSpeciesId ?? ""}`)
+    );
+    for (const u of accountList) {
+      const key = `${u.mon?.uid ?? u.id}:${u.category ?? u.kind}:${u.toSpeciesId ?? ""}`;
+      if (!seenKeys.has(key)) {
+        seenKeys.add(key);
+        merged.push(u);
+      }
+    }
+    return merged.sort((a, b) => b.gainXpPerHour - a.gainXpPerHour);
+  }, [footerTab, activeAnalysis, player, benchPolicy, hyperPlan]);
+
+  const accountUpgradeCount = (hyperPlan.allUpgrades ?? hyperPlan.topUpgrades).length;
+  const featuredUpgrade = hyperPlan.topUpgrades[0] ?? hyperPlan.allUpgrades?.[0] ?? null;
 
   // F5 live overlay: read real-time XP/HP/lv from `player` even when `activeAnalysis` comes from `simPlayer`
   const liveMonByUid = useMemo(() => {
@@ -1925,7 +1953,12 @@ export const HuntView: React.FC<Props> = ({
                 }`}
               >
                 <Sparkles className="h-3.5 w-3.5 text-emerald-600" />
-                Reforços & Árvore
+                Upgrades & Reforços
+                {accountUpgradeCount > 0 && (
+                  <span className="rounded-full bg-emerald-100 px-1.5 py-0.5 text-[10px] leading-none font-extrabold text-emerald-700">
+                    {accountUpgradeCount}
+                  </span>
+                )}
               </button>
               <button
                 onClick={() => setFooterTab("potions")}
@@ -2024,7 +2057,218 @@ export const HuntView: React.FC<Props> = ({
 
           {footerTab === "reforcos" ? (
             <div className="mt-3 space-y-4">
-              {/* Top 5 Catch / Evolve Reinforcements for THIS hunt */}
+              {/* BLOCK 1: MELHORES UPGRADES DE NÍVEL, EVOLUÇÃO, FUSÃO & BANCO */}
+              <div className="space-y-2.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-extrabold text-slate-900">
+                      Melhores Upgrades da Sua Conta (Nível, Evolução, Fusão & Banco)
+                    </div>
+                    <div className="text-[11px] text-slate-500">
+                      Simulado golpe a golpe em {hunt.name} e na sua melhor rota · 🍬{" "}
+                      {formatInt(player.rareCandies)} candies · 🪙 {formatInt(player.gold)} PG
+                    </div>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold">
+                    {[
+                      { id: "all" as const, label: `Todos (${combinedUpgrades.length})` },
+                      { id: "nivel" as const, label: "Nível" },
+                      { id: "evolucao" as const, label: "Evolução" },
+                      { id: "fusao" as const, label: "Fusão" },
+                      { id: "banco" as const, label: "Banco" },
+                    ].map((f) => (
+                      <button
+                        key={f.id}
+                        type="button"
+                        onClick={() => setUpgradeFilter(f.id)}
+                        className={`rounded-md px-2 py-1 transition ${
+                          upgradeFilter === f.id
+                            ? "bg-white text-slate-950 shadow-2xs"
+                            : "text-slate-600 hover:text-slate-900"
+                        }`}
+                      >
+                        {f.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {activeAnalysis.respawnCapped && (
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/80 px-3 py-2 text-[11px] font-semibold text-amber-900">
+                    ⚡ <strong>Sobra dano em {hunt.name}:</strong> esta caçada já está limitada pelo respawn de 60 s — upgrades de dano nela rendem pouco; prefira <strong>bônus de XP no banco</strong> ou <strong>subir de rota</strong>.
+                  </div>
+                )}
+
+                {(() => {
+                  const shownUpgrades = combinedUpgrades
+                    .filter((u) => {
+                      if (upgradeFilter === "all") return true;
+                      const cat = u.category ?? (u.kind === "bench_evolve" ? "banco" : u.kind === "fusion_power" ? "fusao" : u.kind === "level_up" ? "nivel" : "evolucao");
+                      if (upgradeFilter === "fusao") return cat === "fusao" || cat === "refino";
+                      return cat === upgradeFilter;
+                    })
+                    .slice(0, 8);
+
+                  if (shownUpgrades.length === 0) {
+                    return (
+                      <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-3.5 py-2.5 text-xs font-medium text-slate-600">
+                        Nenhum upgrade nesta categoria supera o seu time atual no Nv {player.trainerLevel}. Veja os reforços de captura ou a Árvore abaixo!
+                      </div>
+                    );
+                  }
+
+                  const CAT_BADGE: Record<string, { label: string; cls: string }> = {
+                    nivel: { label: "Nível / Candy", cls: "bg-violet-100 text-violet-800" },
+                    evolucao: { label: "Evolução", cls: "bg-emerald-100 text-emerald-800" },
+                    fusao: { label: "Fusão", cls: "bg-indigo-100 text-indigo-800" },
+                    refino: { label: "Refino", cls: "bg-amber-100 text-amber-900" },
+                    banco: { label: "Banco", cls: "bg-sky-100 text-sky-800" },
+                  };
+
+                  return (
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                      {shownUpgrades.map((up) => {
+                        const catKey = up.category ?? (up.kind === "bench_evolve" ? "banco" : up.kind === "fusion_power" ? "fusao" : up.kind === "level_up" ? "nivel" : "evolucao");
+                        const catInfo = CAT_BADGE[catKey] ?? CAT_BADGE.nivel;
+                        const stoneCheck = checkRequiredStones(up.requiredStones ?? [], player.pedras);
+                        const totalGoldNeeded =
+                          Math.max(0, up.candiesNeeded - player.rareCandies) * 2500 + (up.fusionGold ?? 0);
+                        const canAffordGold = player.gold >= totalGoldNeeded;
+                        const isReady = stoneCheck.ok && canAffordGold && !up.fodderMissing;
+
+                        return (
+                          <div
+                            key={up.id}
+                            className="flex flex-col justify-between gap-2 rounded-xl border border-slate-200 bg-white p-3 shadow-2xs"
+                          >
+                            <div>
+                              <div className="flex items-start justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                  {up.fromSpeciesId && (
+                                    <img
+                                      src={getSpriteUrl(up.fromSpeciesId, up.mon?.sh)}
+                                      alt=""
+                                      className="pixel-sprite h-9 w-9 shrink-0 object-contain"
+                                    />
+                                  )}
+                                  {up.toSpeciesId && up.toSpeciesId !== up.fromSpeciesId && (
+                                    <>
+                                      <span className="text-[10px] font-bold text-slate-400">→</span>
+                                      <img
+                                        src={getSpriteUrl(up.toSpeciesId, up.mon?.sh)}
+                                        alt=""
+                                        className="pixel-sprite h-9 w-9 shrink-0 object-contain"
+                                      />
+                                    </>
+                                  )}
+                                  <div className="min-w-0">
+                                    <div className="flex flex-wrap items-center gap-1">
+                                      <span className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold uppercase ${catInfo.cls}`}>
+                                        {catInfo.label}
+                                      </span>
+                                      {up.forCurrentHunt && (
+                                        <span className="rounded bg-blue-50 px-1.5 py-0.5 text-[9px] font-bold text-blue-700">
+                                          Nesta caçada
+                                        </span>
+                                      )}
+                                    </div>
+                                    <div className="mt-0.5 truncate text-xs font-extrabold text-slate-950" title={up.title}>
+                                      {up.title}
+                                    </div>
+                                    <div className="truncate text-[10px] text-slate-500" title={up.subtitle}>
+                                      {up.subtitle}
+                                    </div>
+                                  </div>
+                                </div>
+                                <div className="shrink-0 text-right">
+                                  <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-black text-emerald-800">
+                                    +{formatPct(up.gainPct)}
+                                  </span>
+                                  <div className="num mt-0.5 text-[10px] font-bold text-emerald-700">
+                                    +{formatXpCompact(up.gainXpPerHour)}/h
+                                  </div>
+                                </div>
+                              </div>
+
+                              <div className="mt-2 flex flex-wrap items-center gap-1 text-[10px]">
+                                <span className="num rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-700">
+                                  {formatXpCompact(up.beforeXpPerHour)} → <strong>{formatXpCompact(up.afterXpPerHour)}/h</strong>
+                                </span>
+                                {up.candiesNeeded > 0 ? (
+                                  <span
+                                    className={`rounded px-1.5 py-0.5 font-bold ${
+                                      player.rareCandies >= up.candiesNeeded
+                                        ? "bg-emerald-50 text-emerald-700"
+                                        : "bg-blue-50 text-blue-700"
+                                    }`}
+                                  >
+                                    🍬 {up.candiesNeeded} {up.candiesNeeded === 1 ? "candy" : "candies"}
+                                    {up.roiPerCandy > 0 && ` (+${formatXpCompact(up.roiPerCandy)}/candy)`}
+                                  </span>
+                                ) : (
+                                  <span className="rounded bg-blue-50 px-1.5 py-0.5 font-bold text-blue-700">
+                                    0 candies
+                                  </span>
+                                )}
+                                {up.trainHoursFree != null && up.trainHoursFree > 0 && (
+                                  <span className="rounded bg-slate-100 px-1.5 py-0.5 font-semibold text-slate-600">
+                                    ou ~{formatDec(up.trainHoursFree, 1)}h grátis
+                                  </span>
+                                )}
+                                {up.unlocksNote && (
+                                  <span className="rounded bg-amber-50 px-1.5 py-0.5 font-semibold text-amber-900">
+                                    {up.unlocksNote}
+                                  </span>
+                                )}
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center justify-between gap-1.5 border-t border-slate-100 pt-1.5 text-[10px]">
+                              <span
+                                className={`rounded px-1.5 py-0.5 font-bold ${
+                                  isReady
+                                    ? "bg-emerald-50 text-emerald-700"
+                                    : "bg-amber-50 text-amber-800"
+                                }`}
+                              >
+                                {!stoneCheck.ok
+                                  ? `Falta ${stoneCheck.missing.map((s) => STONE_LABEL_PT[s]).join(" + ")}`
+                                  : up.fodderMissing
+                                    ? "Falta 1 cópia p/ fundir"
+                                    : !canAffordGold
+                                      ? `Faltam ${formatInt(totalGoldNeeded - player.gold)} PG`
+                                      : "Pronto agora"}
+                              </span>
+                              <div className="flex items-center gap-2">
+                                {up.targetHuntId !== hunt.id && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSelectHunt(up.targetHuntId)}
+                                    className="font-bold text-blue-600 hover:underline"
+                                  >
+                                    Ver {up.targetHuntName} →
+                                  </button>
+                                )}
+                                {up.mon && onSimulateMon && (
+                                  <button
+                                    type="button"
+                                    onClick={() => onSimulateMon(up.mon!.uid, up.targetHuntId)}
+                                    className="rounded bg-slate-100 px-2 py-0.5 font-bold text-slate-700 hover:bg-slate-200"
+                                  >
+                                    Simular
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* BLOCK 2: Top 5 Catch / Evolve Reinforcements for THIS hunt */}
               <div>
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div className="text-xs font-extrabold text-slate-900">
@@ -2482,30 +2726,39 @@ export const HuntView: React.FC<Props> = ({
         </div>
       </section>
 
-      {/* COMPACT TURBO XP TEASER STRIP */}
-      {hyperPlan.topUpgrades[0] && (
+      {/* COMPACT TURBO XP & UPGRADES TEASER STRIP */}
+      {featuredUpgrade && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-indigo-50/70 px-4 py-3">
           <div className="flex items-center gap-2.5">
             <Sparkles className="h-4 w-4 shrink-0 text-indigo-600" />
             <div className="text-xs text-indigo-950">
               <strong className="font-extrabold">
-                Turbo XP (+{formatPct(hyperPlan.topUpgrades[0].gainPct)} XP/h):
+                Melhor Upgrade (+{formatPct(featuredUpgrade.gainPct)} · +{formatXpCompact(featuredUpgrade.gainXpPerHour)}/h):
               </strong>{" "}
-              {hyperPlan.topUpgrades[0].title} →{" "}
-              <strong className="num">≈ {formatXpCompact(hyperPlan.topUpgrades[0].afterXpPerHour)}/h</strong> (
-              {hyperPlan.topUpgrades[0].candiesNeeded > 0
-                ? `🍬 ${hyperPlan.topUpgrades[0].candiesNeeded} candies`
+              {featuredUpgrade.title} →{" "}
+              <strong className="num">≈ {formatXpCompact(featuredUpgrade.afterXpPerHour)}/h</strong> (
+              {featuredUpgrade.candiesNeeded > 0
+                ? `🍬 ${featuredUpgrade.candiesNeeded} candies`
                 : "0 candies"}
               ).
             </div>
           </div>
-          <button
-            onClick={onOpenPlanTab}
-            className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
-          >
-            Ver plano completo
-            <ArrowRight className="h-3.5 w-3.5" />
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setFooterTab("reforcos")}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl border border-indigo-300 bg-white px-3 py-1.5 text-xs font-bold text-indigo-700 hover:bg-indigo-50"
+            >
+              Ver upgrades aqui ↑
+            </button>
+            <button
+              onClick={onOpenPlanTab}
+              className="inline-flex shrink-0 items-center gap-1 rounded-xl bg-indigo-600 px-3 py-1.5 text-xs font-bold text-white hover:bg-indigo-700"
+            >
+              Plano completo
+              <ArrowRight className="h-3.5 w-3.5" />
+            </button>
+          </div>
         </div>
       )}
         </div>

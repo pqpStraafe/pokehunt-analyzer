@@ -606,17 +606,37 @@ export interface ActionableAdvice {
 
 export type OptimizeGoal = "trainer_xp" | "pokemon_xp" | "kills" | "safe";
 
-export type HyperUpgradeKind = "carry_candy" | "bench_evolve" | "fusion_power" | "overlevel_hunt" | "missing_xp_mon";
+export type HyperUpgradeKind =
+  | "carry_candy"
+  | "level_up"
+  | "bench_evolve"
+  | "fusion_power"
+  | "refine_power"
+  | "overlevel_hunt"
+  | "missing_xp_mon";
+
+export type UpgradeCategory = "nivel" | "evolucao" | "fusao" | "refino" | "banco";
 
 export interface HyperXpStep {
   id: string;
   kind: HyperUpgradeKind;
+  category?: UpgradeCategory;
   title: string;
   subtitle: string;
   mon?: PokeMon;
   fromSpeciesId?: string;
   toSpeciesId?: string;
+  fromLv?: number;
   targetLv?: number;
+  fromFu?: number;
+  targetFu?: number;
+  fromRf?: number;
+  targetRf?: number;
+  fusionChancePct?: number;
+  fodderMissing?: boolean;
+  trainHoursFree?: number | null;
+  unlocksNote?: string;
+  forCurrentHunt?: boolean;
   evolveChain?: string[];
   requiredStones?: EvolutionStoneKey[];
   fodderUid?: number | null;
@@ -653,6 +673,7 @@ export interface HyperXpPlan {
     risk: RiskLevel;
   } | null;
   topUpgrades: HyperXpStep[];
+  allUpgrades?: HyperXpStep[];
   missingXpTargets: {
     speciesId: string;
     name: string;

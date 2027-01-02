@@ -1243,6 +1243,11 @@ export function App() {
                 showAllHunts={showAllHunts}
                 onToggleShowAll={setShowAllHunts}
                 onOpenPlanTab={() => setTab("advisor")}
+                onSimulateMon={(uid, huntId) => {
+                  setSelectedMonUid(uid);
+                  if (huntId) setSelectedHuntId(huntId);
+                  setTab("simulator");
+                }}
               />
             )}
 

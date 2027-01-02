@@ -22,7 +22,7 @@ import type {
   HyperXpPlan,
   PlayerState,
 } from "../engine/types";
-import { formatInt, formatPct, formatXpCompact } from "../utils/format";
+import { formatDec, formatInt, formatPct, formatXpCompact } from "../utils/format";
 
 interface Props {
   player: PlayerState;
@@ -64,10 +64,34 @@ export const AdvisorView: React.FC<Props> = ({
   onSimulateMon,
 }) => {
   const [section, setSection] = useState<PlanSection>("all");
+  const [upgradeCat, setUpgradeCat] = useState<"all" | "nivel" | "evolucao" | "fusao" | "banco">("all");
+  const [upgradeSort, setUpgradeSort] = useState<"xp" | "roi">("xp");
 
   const econ = useMemo(() => evaluateEconomy(player, analyses[0]), [player, analyses]);
   const roadmap = useMemo(() => buildLevelingRoadmap(player, analyses), [player, analyses]);
   const highCount = advice.filter((a) => a.priority === "alta").length;
+  const fullUpgradeList = hyperPlan.allUpgrades ?? hyperPlan.topUpgrades;
+  const filteredUpgrades = useMemo(() => {
+    const list = fullUpgradeList.filter((u) => {
+      if (upgradeCat === "all") return true;
+      const cat =
+        u.category ??
+        (u.kind === "bench_evolve"
+          ? "banco"
+          : u.kind === "fusion_power"
+            ? "fusao"
+            : u.kind === "level_up"
+              ? "nivel"
+              : "evolucao");
+      if (upgradeCat === "fusao") return cat === "fusao" || cat === "refino";
+      return cat === upgradeCat;
+    });
+    return [...list].sort((a, b) =>
+      upgradeSort === "roi"
+        ? b.roiPerCandy - a.roiPerCandy || b.gainXpPerHour - a.gainXpPerHour
+        : b.gainXpPerHour - a.gainXpPerHour
+    );
+  }, [fullUpgradeList, upgradeCat, upgradeSort]);
 
   return (
     <div className="space-y-5">
@@ -86,7 +110,7 @@ export const AdvisorView: React.FC<Props> = ({
         <div className="flex flex-wrap items-center gap-1 rounded-xl bg-slate-100 p-1">
           {[
             { id: "all" as const, label: `Ações (${advice.length})` },
-            { id: "hyper" as const, label: "Turbo XP (Candies)" },
+            { id: "hyper" as const, label: `Upgrades & Turbo XP (${fullUpgradeList.length})` },
             { id: "economy" as const, label: "Economia & Bolas" },
             {
               id: "roadmap" as const,
@@ -246,13 +270,13 @@ export const AdvisorView: React.FC<Props> = ({
         </div>
       )}
 
-      {/* SECTION 2: HYPER-XP RARE CANDY & EVOLUTION PLANNER */}
+      {/* SECTION 2: HYPER-XP UPGRADES (NÍVEL, EVOLUÇÃO, FUSÃO, REFINO & BANCO) */}
       {section === "hyper" && (
         <div className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-indigo-200 bg-gradient-to-r from-indigo-50 via-white to-blue-50 p-5">
             <div>
               <div className="text-xs font-extrabold uppercase tracking-wide text-indigo-700">
-                🚀 Motor de XP Insano · Rare Candy (2.500 PG/un) + Evolução Kanto + Fusão
+                🚀 Melhores Upgrades · Nível (Rare Candy), Evolução Kanto, Fusão, Refino & Banco
               </div>
               <div className="mt-1 text-sm text-slate-700">
                 Seu inventário: <strong>🍬 {formatInt(player.rareCandies)} Rare Candies</strong> ·{" "}
@@ -270,13 +294,61 @@ export const AdvisorView: React.FC<Props> = ({
             )}
           </div>
 
-          {hyperPlan.topUpgrades.length === 0 ? (
+          {/* Category Filter + Sort Bar */}
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5">
+            <div className="flex flex-wrap items-center gap-1">
+              {[
+                { id: "all" as const, label: `Todos (${fullUpgradeList.length})` },
+                { id: "nivel" as const, label: "Nível / Candy" },
+                { id: "evolucao" as const, label: "Evolução" },
+                { id: "fusao" as const, label: "Fusão & Refino" },
+                { id: "banco" as const, label: "Banco" },
+              ].map((c) => (
+                <button
+                  key={c.id}
+                  type="button"
+                  onClick={() => setUpgradeCat(c.id)}
+                  className={`rounded-lg px-2.5 py-1 text-xs font-bold transition ${
+                    upgradeCat === c.id
+                      ? "bg-slate-900 text-white"
+                      : "bg-slate-100 text-slate-600 hover:bg-slate-200"
+                  }`}
+                >
+                  {c.label}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-1 rounded-lg bg-slate-100 p-0.5 text-[11px] font-bold">
+              <button
+                type="button"
+                onClick={() => setUpgradeSort("xp")}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  upgradeSort === "xp" ? "bg-white text-slate-950 shadow-2xs" : "text-slate-600"
+                }`}
+              >
+                Maior +XP/h
+              </button>
+              <button
+                type="button"
+                onClick={() => setUpgradeSort("roi")}
+                className={`rounded-md px-2.5 py-1 transition ${
+                  upgradeSort === "roi" ? "bg-white text-slate-950 shadow-2xs" : "text-slate-600"
+                }`}
+              >
+                Melhor ROI / Candy
+              </button>
+            </div>
+          </div>
+
+          {filteredUpgrades.length === 0 ? (
             <div className="rounded-2xl border border-slate-200 bg-white p-6 text-center text-sm text-slate-500">
-              Seus principais carries já estão no teto de nível e evoluídos! Foque em capturar Tier A/S ou empilhar XP no banco abaixo.
+              {fullUpgradeList.length === 0
+                ? "Seus principais carries já estão no teto de nível e evoluídos! Foque em capturar Tier A/S ou empilhar XP no banco abaixo."
+                : "Nenhum upgrade nesta categoria supera o seu time atual — tente o filtro 'Todos'."}
             </div>
           ) : (
             <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              {hyperPlan.topUpgrades.map((up) => {
+              {filteredUpgrades.map((up) => {
                 const hasEnough = player.rareCandies >= up.candiesNeeded;
                 const canAffordGold = player.gold >= up.goldCostToBuyCandies;
                 return (
@@ -309,9 +381,14 @@ export const AdvisorView: React.FC<Props> = ({
                             <div className="text-xs text-slate-500">{up.subtitle}</div>
                           </div>
                         </div>
-                        <span className="shrink-0 rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-extrabold text-emerald-800">
-                          +{formatPct(up.gainPct)} XP/h
-                        </span>
+                        <div className="shrink-0 text-right">
+                          <span className="inline-block rounded-full bg-emerald-100 px-2.5 py-1 text-xs font-extrabold text-emerald-800">
+                            +{formatPct(up.gainPct)} XP/h
+                          </span>
+                          <div className="num mt-0.5 text-[11px] font-bold text-emerald-700">
+                            +{formatXpCompact(up.gainXpPerHour)}/h
+                          </div>
+                        </div>
                       </div>
 
                       <div className="mt-3 flex flex-wrap items-center gap-1.5 text-xs">
@@ -333,10 +410,21 @@ export const AdvisorView: React.FC<Props> = ({
                             {hasEnough
                               ? "(já tem!)"
                               : `(${formatInt(up.goldCostToBuyCandies)} PG na loja)`}
+                            {up.roiPerCandy > 0 && ` · +${formatXpCompact(up.roiPerCandy)}/candy`}
                           </span>
                         ) : (
                           <span className="rounded-lg bg-blue-50 px-2 py-1 font-bold text-blue-700">
                             0 candies
+                          </span>
+                        )}
+                        {up.trainHoursFree != null && up.trainHoursFree > 0 && (
+                          <span className="rounded-lg bg-slate-100 px-2 py-1 font-semibold text-slate-600">
+                            ou ~{formatDec(up.trainHoursFree, 1)}h treinando grátis
+                          </span>
+                        )}
+                        {up.unlocksNote && (
+                          <span className="rounded-lg bg-amber-50 px-2 py-1 font-bold text-amber-900">
+                            {up.unlocksNote}
                           </span>
                         )}
                         {up.needsToken && (
@@ -361,16 +449,18 @@ export const AdvisorView: React.FC<Props> = ({
                         return (
                           <span
                             className={`rounded-md px-2 py-0.5 text-[11px] font-bold ${
-                              !stoneCheck.ok || !canAfford
+                              !stoneCheck.ok || !canAfford || up.fodderMissing
                                 ? "bg-amber-50 text-amber-800"
                                 : "bg-emerald-50 text-emerald-700"
                             }`}
                           >
                             {!stoneCheck.ok
                               ? `Falta ${stoneCheck.missing.map((s) => STONE_LABEL_PT[s]).join(" + ")}`
-                              : !canAfford
-                                ? `Faltam ${formatInt(totalGoldNeeded - player.gold)} PG`
-                                : "Pronto p/ executar manualmente no jogo"}
+                              : up.fodderMissing
+                                ? "Falta 1 cópia p/ fundir"
+                                : !canAfford
+                                  ? `Faltam ${formatInt(totalGoldNeeded - player.gold)} PG`
+                                  : "Pronto p/ executar manualmente no jogo"}
                           </span>
                         );
                       })()}
