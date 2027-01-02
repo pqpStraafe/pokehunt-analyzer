@@ -410,6 +410,8 @@ export const AdvisorView: React.FC<Props> = ({
                             {hasEnough
                               ? "(já tem!)"
                               : `(${formatInt(up.goldCostToBuyCandies)} PG na loja)`}
+                            {(up.expectedCandies ?? 0) > up.candiesNeeded &&
+                              ` · média ~${formatInt(up.expectedCandies!)} com falhas`}
                             {up.roiPerCandy > 0 && ` · +${formatXpCompact(up.roiPerCandy)}/candy`}
                           </span>
                         ) : (

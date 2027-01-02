@@ -195,6 +195,15 @@ export function resolveLiveHunt(hunt: HuntData, player?: PlayerState): HuntData 
   };
 }
 
+/** True when the player can enter this hunt: already there, or enabled and with the required badge. */
+export function isHuntAccessible(hunt: HuntData, player: PlayerState): boolean {
+  if (hunt.id === player.currentHuntId) return true;
+  if (player.liveHuntOverrides?.[hunt.id]?.disabled) return false;
+  return (
+    getRequiredBadgeForHunt(hunt.listLv, player.badgeIds, player.badges, player.source === "live") === null
+  );
+}
+
 function buildMoveRecommendationsFromOrder(
   lead: PokeMon,
   ch: CompiledHunt,
@@ -1180,15 +1189,8 @@ export function analyzeAllHunts(
     ? DB.hunts
     : DB.hunts.filter((h) => {
         if (h.id === player.currentHuntId) return true;
-        if (player.liveHuntOverrides?.[h.id]?.disabled) return false;
         if (h.calcLv < minHuntLv || h.calcLv > maxHuntLv) return false;
-        const locked = getRequiredBadgeForHunt(
-          h.listLv,
-          player.badgeIds,
-          player.badges,
-          player.source === "live"
-        );
-        return locked === null;
+        return isHuntAccessible(h, player);
       });
 
   // Pass 1: Fast V0.57 draft screening (`triagemLeads` + `rascunhoScore`) with equalized walk step!

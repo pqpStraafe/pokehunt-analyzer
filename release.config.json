@@ -3,6 +3,7 @@
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
   "minBridgeVersion": "4.2.8",
   "changelog": [
+    "Upgrades mais confiáveis (v4.3.1): o ROI por candy das Fusões agora conta a chance de falha (média de candies até dar certo), as horas de treino grátis usam o ritmo do próprio Pokémon em caçadas que ele já pode acessar, e o plano não recomenda mais caçadas bloqueadas por insígnia!",
     "Central de Melhores Upgrades (v4.3.0): agora mostra na aba 'Caçar → Upgrades & Reforços' e em 'Plano → Upgrades & Turbo XP' os melhores upgrades de Nível (Rare Candy ou horas treinando grátis + golpes liberados), Evolução (com ou sem Pedra/Token), Fusão (+1 até +10 com chance% e checagem de cópia segura O5), Refinamento (Nv 100) e Banco — com filtros por categoria, ordenação por Maior +XP/h ou Melhor ROI/Candy e botão Simular!",
     "Captura passiva de WebSockets JÁ ABERTOS (`MessageEvent.prototype.data` + Multi-Mundos/Shards) — sincronização 100% blindada e somente leitura!",
     "Clareza total no XP/h com golpes fora da regra (`Selvagens na tela = 1`) + Modo Dividido Real (Split-Screen) — 100% grátis e somente leitura!"

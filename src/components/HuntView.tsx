@@ -2203,6 +2203,8 @@ export const HuntView: React.FC<Props> = ({
                                     }`}
                                   >
                                     🍬 {up.candiesNeeded} {up.candiesNeeded === 1 ? "candy" : "candies"}
+                                    {(up.expectedCandies ?? 0) > up.candiesNeeded &&
+                                      ` · média ~${formatInt(up.expectedCandies!)} com falhas`}
                                     {up.roiPerCandy > 0 && ` (+${formatXpCompact(up.roiPerCandy)}/candy)`}
                                   </span>
                                 ) : (

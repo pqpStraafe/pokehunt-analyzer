@@ -18,7 +18,8 @@ import {
   tierOf,
   xpForPokemonLevel,
 } from "./pokehuntMath";
-import { optimizeBenchForHunt, simulateTeamOnHunt } from "./simulator";
+import { rascunhoScore } from "./huntdexCore";
+import { isHuntAccessible, optimizeBenchForHunt, resolveLiveHunt, simulateTeamOnHunt } from "./simulator";
 import type {
   BenchPolicy,
   EvolutionStoneKey,
@@ -139,14 +140,65 @@ function findUnlockedMoveNames(spId: string, fromLv: number, toLv: number): stri
   return names.slice(0, 3);
 }
 
-function estimateFreeTrainHours(mon: PokeMon, targetLv: number, pokemonXpPerHour: number): number | null {
-  if (targetLv <= mon.lv || pokemonXpPerHour <= 0) return null;
+/** Average candies spent until the upgrade lands: a fusion at 50% costs 2 attempts on average. */
+function calcExpectedCandies(levelCandies: number, fusionCandies = 0, fusionChancePct = 100): number {
+  const chance = Math.max(1, Math.min(100, fusionChancePct)) / 100;
+  return Math.round(levelCandies + fusionCandies / chance);
+}
+
+function calcRoiPerCandy(gainXp: number, expectedCandies: number): number {
+  return expectedCandies > 0 ? Math.round(gainXp / expectedCandies) : gainXp;
+}
+
+/**
+ * Hours for `mon` ITSELF to reach `targetLv` leading the team, using its own XP rate (never another lead's).
+ * Splits the climb into level bands because both its strength and the best unlocked hunt change on the way up.
+ */
+function estimateFreeTrainHours(
+  mon: PokeMon,
+  targetLv: number,
+  player: PlayerState,
+  benchMons: PokeMon[]
+): number | null {
+  if (targetLv <= mon.lv) return null;
   const sp = getSpecies(mon.sp);
-  const curXp = Math.max(mon.xp ?? xpForPokemonLevel(sp.growth, mon.lv), xpForPokemonLevel(sp.growth, mon.lv));
-  const targetXp = xpForPokemonLevel(sp.growth, targetLv);
-  const diff = Math.max(0, targetXp - curXp);
-  if (diff <= 0) return null;
-  return Math.round((diff / pokemonXpPerHour) * 10) / 10;
+  const bench = benchMons.filter((m) => m.uid !== mon.uid && m.sp !== mon.sp).slice(0, 5);
+  const bands = Math.min(3, targetLv - mon.lv);
+  let fromLv = mon.lv;
+  let fromXp = Math.max(mon.xp ?? 0, xpForPokemonLevel(sp.growth, mon.lv));
+  let hours = 0;
+
+  for (let i = 1; i <= bands; i++) {
+    const toLv = mon.lv + Math.round(((targetLv - mon.lv) * i) / bands);
+    const toXp = xpForPokemonLevel(sp.growth, toLv);
+    const need = toXp - fromXp;
+    if (need > 0) {
+      const midMon: PokeMon = { ...mon, lv: Math.floor((fromLv + toLv) / 2), xp: undefined };
+      let bestHunt: HuntAnalysis["hunt"] | null = null;
+      let bestScore = 0;
+      const nearby = DB.hunts
+        .filter(
+          (h) => h.calcLv >= midMon.lv - 6 && h.calcLv <= midMon.lv + 4 && isHuntAccessible(h, player)
+        )
+        .sort((a, b) => (b.bench?.xp[1] ?? 0) - (a.bench?.xp[1] ?? 0))
+        .slice(0, 8);
+      for (const h of nearby) {
+        const live = resolveLiveHunt(h, player);
+        const score = rascunhoScore(live, midMon, player, "pokemon_xp");
+        if (score > bestScore) {
+          bestScore = score;
+          bestHunt = live;
+        }
+      }
+      if (!bestHunt) return null;
+      const sim = simulateTeamOnHunt(bestHunt, [midMon, ...bench], 0, player);
+      if (sim.pokemonXpPerHour <= 0) return null;
+      hours += need / sim.pokemonXpPerHour;
+      fromXp = toXp;
+    }
+    fromLv = toLv;
+  }
+  return hours > 0 ? Math.max(0.1, Math.round(hours * 10) / 10) : null;
 }
 
 function buildBestOwnedMap(allPokemon: PokeMon[], trainerLv: number) {
@@ -168,7 +220,9 @@ export function computeHyperXpPlan(
   analyses: HuntAnalysis[],
   benchPolicy: BenchPolicy
 ): HyperXpPlan {
-  const currentBest = analyses[0];
+  // Locked/disabled hunts may be listed ("show all"), but are never a baseline nor a recommendation here
+  const openAnalyses = analyses.filter((a) => isHuntAccessible(a.hunt, player));
+  const currentBest = openAnalyses[0] ?? analyses[0];
   const currentBestXp = currentBest?.trainerXpPerHour ?? 0;
   const allPokemon = [...player.party, ...player.box];
 
@@ -187,12 +241,12 @@ export function computeHyperXpPlan(
   // Respect PokéHunt's Lv 100 Pokémon level cap (never ask for candies above Lv 100!)
   const trainerLv = Math.min(100, player.trainerLevel);
   const overlevelHunts = DB.hunts
-    .filter((h) => h.calcLv >= trainerLv + 1 && h.calcLv <= trainerLv + 5)
+    .filter((h) => h.calcLv >= trainerLv + 1 && h.calcLv <= trainerLv + 5 && isHuntAccessible(h, player))
     .sort((a, b) => (b.bench?.xp[1] ?? 0) - (a.bench?.xp[1] ?? 0))
     .slice(0, 8);
 
   const testHuntMap = new Map<string, typeof currentBest.hunt>();
-  for (const a of analyses.slice(0, 10)) testHuntMap.set(a.hunt.id, a.hunt);
+  for (const a of openAnalyses.slice(0, 10)) testHuntMap.set(a.hunt.id, a.hunt);
   for (const h of overlevelHunts) testHuntMap.set(h.id, h);
   const testHunts = [...testHuntMap.values()];
 
@@ -280,6 +334,7 @@ export function computeHyperXpPlan(
     const nextFu = (cand.mon.fu ?? 0) + cand.extraFu;
     const fusionInfo = cand.extraFu > 0 ? calcFusionCost(nextFu) : { candies: 0, gold: 0, chancePct: 100 };
     const candiesNeeded = levelCandies + fusionInfo.candies;
+    const expectedCandies = calcExpectedCandies(levelCandies, fusionInfo.candies, fusionInfo.chancePct);
     const updatedRoster = allPokemon
       .filter((m) => cand.fodderUid === null || m.uid !== cand.fodderUid)
       .map((m) => (m.uid === cand.mon.uid ? cand.projectedMon : m));
@@ -374,7 +429,7 @@ export function computeHyperXpPlan(
       const unlocksNote =
         unlockedMoves.length > 0 ? `Libera ${unlockedMoves.join(", ")}` : undefined;
       const trainHoursFree =
-        levelCandies > 0 ? estimateFreeTrainHours(cand.mon, trainerLv, fullSim.pokemonXpPerHour || currentBest.pokemonXpPerHour) : null;
+        levelCandies > 0 ? estimateFreeTrainHours(cand.mon, trainerLv, player, optBench) : null;
 
       const missingCandies = Math.max(0, candiesNeeded - player.rareCandies);
       const category: UpgradeCategory =
@@ -403,6 +458,7 @@ export function computeHyperXpPlan(
         fromFu: cand.mon.fu ?? 0,
         targetFu: nextFu,
         fusionChancePct: cand.extraFu > 0 ? fusionInfo.chancePct : undefined,
+        expectedCandies,
         trainHoursFree,
         unlocksNote,
         evolveChain: cand.evo.chainIds,
@@ -423,7 +479,7 @@ export function computeHyperXpPlan(
         afterXpPerHour: fullSim.trainerXpPerHour,
         gainXpPerHour: gainXp,
         gainPct,
-        roiPerCandy: candiesNeeded > 0 ? Math.round(gainXp / candiesNeeded) : gainXp,
+        roiPerCandy: calcRoiPerCandy(gainXp, expectedCandies),
         steps,
       };
       addAllUpgrade(stepObj);
@@ -444,6 +500,7 @@ export function computeHyperXpPlan(
       const nextFu = curFu + 1;
       const fodder = findSafeFusionFodder(lead, allPokemon, listedSet);
       const fusionInfo = calcFusionCost(nextFu);
+      const expectedCandies = calcExpectedCandies(0, fusionInfo.candies, fusionInfo.chancePct);
       const fusedLead: PokeMon = { ...lead, fu: nextFu };
       const simFused = simulateTeamOnHunt(
         currentBest.hunt,
@@ -470,6 +527,7 @@ export function computeHyperXpPlan(
           fromFu: curFu,
           targetFu: nextFu,
           fusionChancePct: fusionInfo.chancePct,
+          expectedCandies,
           fodderMissing: !fodder,
           fodderUid: fodder?.uid ?? null,
           fusionCandies: fusionInfo.candies,
@@ -485,7 +543,7 @@ export function computeHyperXpPlan(
           afterXpPerHour: simFused.trainerXpPerHour,
           gainXpPerHour: gainXp,
           gainPct,
-          roiPerCandy: fusionInfo.candies > 0 ? Math.round(gainXp / fusionInfo.candies) : gainXp,
+          roiPerCandy: calcRoiPerCandy(gainXp, expectedCandies),
           unlocksNote: fodder
             ? "Cópia segura já disponível no PC!"
             : `Precisa de 1 cópia ${getSpecies(lead.sp).name} ${tier} +${curFu}`,
@@ -670,7 +728,7 @@ export function computeHyperXpPlan(
   // =========================================================================
   // 3. BEST OVERLEVEL BONUS HUNT (+4% to +20% XP bonus, open game only!)
   // =========================================================================
-  const bestOverlevel = analyses
+  const bestOverlevel = openAnalyses
     .filter((a) => a.hunt.calcLv > trainerLv && a.risk === "baixo")
     .sort((a, b) => b.trainerXpPerHour - a.trainerXpPerHour)[0];
 
@@ -814,7 +872,7 @@ export function computeHuntSpecificUpgrades(
     if (gainXp >= 1000 || gainPct >= 0.5) {
       const missingCandies = Math.max(0, levelCandies - player.rareCandies);
       const unlockedMoves = findUnlockedMoveNames(lead.sp, lead.lv, trainerLv);
-      const trainHoursFree = estimateFreeTrainHours(lead, trainerLv, analysis.pokemonXpPerHour || sim.pokemonXpPerHour);
+      const trainHoursFree = estimateFreeTrainHours(lead, trainerLv, player, benchMons);
       results.push({
         id: `hunt-lv-${hunt.id}-${lead.uid}`,
         kind: "level_up",
@@ -852,6 +910,7 @@ export function computeHuntSpecificUpgrades(
     const nextFu = curFu + 1;
     const fodder = findSafeFusionFodder(lead, allPokemon, listedSet);
     const fusionInfo = calcFusionCost(nextFu);
+    const expectedCandies = calcExpectedCandies(0, fusionInfo.candies, fusionInfo.chancePct);
     const fusedLead: PokeMon = { ...lead, fu: nextFu };
     const sim = simulateTeamOnHunt(hunt, [fusedLead, ...benchMons], 0, player);
     const gainXp = sim.trainerXpPerHour - baseXp;
@@ -874,6 +933,7 @@ export function computeHuntSpecificUpgrades(
         fromFu: curFu,
         targetFu: nextFu,
         fusionChancePct: fusionInfo.chancePct,
+        expectedCandies,
         fodderMissing: !fodder,
         fodderUid: fodder?.uid ?? null,
         fusionCandies: fusionInfo.candies,
@@ -887,7 +947,7 @@ export function computeHuntSpecificUpgrades(
         afterXpPerHour: sim.trainerXpPerHour,
         gainXpPerHour: gainXp,
         gainPct,
-        roiPerCandy: fusionInfo.candies > 0 ? Math.round(gainXp / fusionInfo.candies) : gainXp,
+        roiPerCandy: calcRoiPerCandy(gainXp, expectedCandies),
         unlocksNote: fodder
           ? "Cópia segura já no PC!"
           : `Precisa 1 cópia ${getSpecies(lead.sp).name} ${tier} +${curFu}`,
@@ -942,7 +1002,7 @@ export function computeHuntSpecificUpgrades(
       const evolves = evo.species.id !== mon.sp;
       const unlockedMoves = findUnlockedMoveNames(evo.species.id, mon.lv, trainerLv);
       const trainHoursFree =
-        levelCandies > 0 ? estimateFreeTrainHours(mon, trainerLv, sim.pokemonXpPerHour || analysis.pokemonXpPerHour) : null;
+        levelCandies > 0 ? estimateFreeTrainHours(mon, trainerLv, player, optBench) : null;
       results.push({
         id: `hunt-pc-${hunt.id}-${mon.uid}`,
         kind: evolves ? "carry_candy" : "level_up",

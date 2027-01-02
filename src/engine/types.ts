@@ -634,6 +634,8 @@ export interface HyperXpStep {
   targetRf?: number;
   fusionChancePct?: number;
   fodderMissing?: boolean;
+  /** Average candies actually spent until success (fusion attempts can fail). */
+  expectedCandies?: number;
   trainHoursFree?: number | null;
   unlocksNote?: string;
   forCurrentHunt?: boolean;
