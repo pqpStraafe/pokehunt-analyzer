@@ -1146,7 +1146,7 @@ function chaveMon(m: PokeMon, trainerLv?: number): string {
   const lv = effectiveLevelOf(m, trainerLv);
   return `${m.sp}|${lv}|${tierOf(m)}|${m.fu ?? 0}|${m.sh ? 1 : 0}|${m.sk || m.ms ? 1 : 0}|${m.rf ?? 0}|${
     m.iv ? m.iv.join(".") : ""
-  }|${m.gb ? m.gb.join("+") : ""}`;
+  }|${m.gb ? m.gb.join("+") : ""}|${m.gk ? m.gk.join("+") : ""}`;
 }
 
 function ladoDe(spId: string): "physical" | "special" {

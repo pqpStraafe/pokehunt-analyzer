@@ -122,6 +122,8 @@ function hashMons(list: PokeMon[], includeXp: boolean): number {
         (m.fd ? 131 : 0) +
         (m.lockTier ? 157 : 0) +
         (m.nk ? hashStr(m.nk) : 0) +
+        (m.og?.length ? hashStr(m.og.join(".")) : 0) +
+        (m.gr?.length ? hashStr(JSON.stringify(m.gr)) : 0) +
         (includeXp ? Math.floor((m.xp ?? 0) / 25) * 13 : 0)) |
       0;
   }

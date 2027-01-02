@@ -119,7 +119,7 @@ export interface TrainerTreeNode {
 }
 
 export interface MoveCondition {
-  se: "alvos" | "vida" | "alvo";
+  se: "alvos" | "tela" | "vida" | "alvo";
   op: "<" | "<=" | "=" | ">=" | ">";
   v: number;
 }
@@ -411,6 +411,7 @@ export interface HuntAnalysis {
   bossKillRate?: number;
   moveOrderLossXpPerHour?: number;
   moveOrderLossPct?: number;
+  leadActualMoveOrderSummary?: string;
   wildLevelRange: [number, number];
   levelDelta: number;
   synergy: TeamSynergySummary;

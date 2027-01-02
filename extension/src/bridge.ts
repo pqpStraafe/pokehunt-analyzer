@@ -309,8 +309,8 @@ function hashString(s: string): number {
 function computeUrgentFingerprint(): string {
   const ps = store.pokeState as
     | {
-        party?: { uid: number; sp: string; lv: number; fu?: number; rf?: number; gr?: unknown[] }[];
-        box?: { uid: number; sp: string; lv: number; fu?: number; rf?: number; fv?: boolean }[];
+        party?: { uid: number; sp: string; lv: number; fu?: number; rf?: number; og?: string[]; gr?: unknown[] }[];
+        box?: { uid: number; sp: string; lv: number; fu?: number; rf?: number; fv?: boolean; og?: string[]; gr?: unknown[] }[];
         active?: number;
         titular?: number;
         candy?: number;
@@ -328,7 +328,10 @@ function computeUrgentFingerprint(): string {
     | null;
   const partySig = Array.isArray(ps?.party)
     ? ps!.party
-        .map((m) => `${m.uid}:${m.sp}:${m.lv}:${m.fu ?? 0}:${m.rf ?? 0}:${JSON.stringify(m.gr ?? [])}`)
+        .map(
+          (m) =>
+            `${m.uid}:${m.sp}:${m.lv}:${m.fu ?? 0}:${m.rf ?? 0}:${(m.og ?? []).join(".")}:${JSON.stringify(m.gr ?? [])}`
+        )
         .join(",")
     : "";
   const boxArr = Array.isArray(ps?.box) ? ps!.box : [];
@@ -342,7 +345,9 @@ function computeUrgentFingerprint(): string {
         (m.lv ?? 0) * 7 +
         (m.fu ?? 0) * 19 +
         (m.rf ?? 0) * 37 +
-        (m.fv ? 101 : 0)) |
+        (m.fv ? 101 : 0) +
+        (m.og?.length ? hashString(m.og.join(".")) : 0) +
+        (m.gr?.length ? hashString(JSON.stringify(m.gr)) : 0)) |
       0;
   }
   const premiumPct = (store.playerStats?.premiumBonusPercent as number | undefined) ?? 0;

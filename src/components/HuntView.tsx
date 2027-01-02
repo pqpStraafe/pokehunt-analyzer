@@ -1470,20 +1470,27 @@ export const HuntView: React.FC<Props> = ({
                         !
                       </div>
                       <div className="mt-1 text-[11px] font-semibold leading-snug text-amber-900">
-                        Coloque nesta ordem na barra do jogo:{" "}
+                        Abra <strong>Prioridade dos golpes</strong> no jogo e configure:{" "}
                         <span className="font-extrabold">
                           {moveRecommendations
                             .map((r) => {
                               const tag = r.suggestedRule.off
                                 ? " (DESLIGAR)"
-                                : r.suggestedRule.se?.some((c) => c.se === "alvos" && c.v <= 1)
-                                  ? " (só 1 alvo)"
+                                : r.suggestedRule.se?.some(
+                                      (c) => (c.se === "alvos" || c.se === "tela") && c.v <= 1
+                                    )
+                                  ? " (Usar quando: Selvagens na tela = 1)"
                                   : "";
                               return `${r.priority}. ${r.move.en}${tag}`;
                             })
                             .join(" → ")}
                         </span>
                       </div>
+                      {activeAnalysis.leadActualMoveOrderSummary && (
+                        <div className="mt-1 text-[10px] font-semibold text-amber-800/90">
+                          Lido no jogo agora: {activeAnalysis.leadActualMoveOrderSummary}
+                        </div>
+                      )}
                     </div>
                   </div>
                   <button

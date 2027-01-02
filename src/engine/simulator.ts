@@ -241,7 +241,7 @@ function buildMoveRecommendationsFromOrder(
       ? { id: mv.id, se: [{ se: "alvos", op: "=", v: 1 }] }
       : { id: mv.id };
     const conditionLabel = onlyOne
-      ? "Só quando sobrar 1 selvagem"
+      ? "Usar quando: Selvagens na tela = 1 (ou ≤ 1)"
       : mv.targets >= 8
         ? "Sempre (AoE total)"
         : mv.targets >= 3
@@ -574,15 +574,39 @@ function computeLeadCapProgress(
   };
 }
 
+function isOnlyOneTargetRule(se?: MoveRule["se"]): boolean {
+  return Boolean(
+    se?.some(
+      (c) =>
+        (c.se === "alvos" || c.se === "tela") &&
+        ((c.v === 1 && (c.op === "=" || c.op === "<=")) || (c.v === 2 && c.op === "<"))
+    )
+  );
+}
+
 function areMovesOutOfSync(lead: PokeMon, recs: MoveRecommendation[]): boolean {
   const nonBasicRecs = recs.filter((r) => r.move.id !== "tackle");
-  if (!lead.gr || lead.gr.length === 0) return nonBasicRecs.length > 0;
-  if (lead.gr.length !== nonBasicRecs.length) return true;
+  if (!lead.gr || lead.gr.length === 0) {
+    // If no custom rules exist and recommendations don't need any condition, check `og` order
+    const needsCondition = nonBasicRecs.some(
+      (r) => Boolean(r.suggestedRule.off) || Boolean(r.suggestedRule.se?.length)
+    );
+    if (needsCondition) return true;
+    const actualIds = getPokemonMoves(lead, false)
+      .filter((m) => m.id !== "tackle")
+      .map((m) => m.id);
+    return nonBasicRecs.some((r, i) => actualIds[i] !== r.move.id);
+  }
+  const activeRules = lead.gr.filter((r) => r.id && r.id !== "tackle");
+  if (activeRules.length < nonBasicRecs.length) return true;
   for (let i = 0; i < nonBasicRecs.length; i++) {
-    const cur = lead.gr[i];
+    const cur = activeRules[i];
     const rec = nonBasicRecs[i].suggestedRule;
-    if (!cur || cur.id !== rec.id || Boolean(cur.off)) return true;
-    if (JSON.stringify(cur.se ?? []) !== JSON.stringify(rec.se ?? [])) return true;
+    if (!cur || cur.id !== rec.id || Boolean(cur.off) !== Boolean(rec.off)) return true;
+    const recOnlyOne = isOnlyOneTargetRule(rec.se);
+    const curOnlyOne = isOnlyOneTargetRule(cur.se);
+    if (recOnlyOne !== curOnlyOne) return true;
+    if (!recOnlyOne && (cur.se?.length ?? 0) !== (rec.se?.length ?? 0)) return true;
   }
   return false;
 }
@@ -598,10 +622,7 @@ function extractLeadActualOrderNames(lead: PokeMon): string[] {
       if (!r.id || r.id === "tackle") continue;
       seen.add(r.id);
       if (r.off) continue;
-      const onlyOne = Boolean(
-        r.se?.some((c) => c.se === "alvos" && c.v === 1 && (c.op === "=" || c.op === "<="))
-      );
-      out.push(onlyOne ? `${r.id}=1` : r.id);
+      out.push(isOnlyOneTargetRule(r.se) ? `${r.id}=1` : r.id);
     }
     // Exact PokéHunt Qt() rule: any unlocked move not listed in lead.gr runs right after lead.gr!
     for (const id of allNonTackle) {
@@ -610,6 +631,22 @@ function extractLeadActualOrderNames(lead: PokeMon): string[] {
     if (out.length > 0) return out;
   }
   return allNonTackle;
+}
+
+function formatActualMoveOrderSummary(lead: PokeMon, actualOrd: string[]): string {
+  const hasCustomRules = Boolean(lead.gr && lead.gr.length > 0);
+  return actualOrd
+    .map((tok, idx) => {
+      const [id, onlyOne] = tok.split("=");
+      const mv = DB.moves[id];
+      const name = mv?.en ?? id;
+      if (onlyOne) return `${idx + 1}. ${name} (Selvagens na tela = 1)`;
+      if (idx === 0 && mv && mv.targets === 1) {
+        return `${idx + 1}. ${name} (${hasCustomRules ? "sem regra 'Selvagens na tela = 1'!" : "sem regra"})`;
+      }
+      return `${idx + 1}. ${name}`;
+    })
+    .join(" → ");
 }
 
 export function buildHuntAnalysis(
@@ -629,6 +666,7 @@ export function buildHuntAnalysis(
   // Measure real XP/h lost when the lead's in-game move order differs from `melhorOrdem`!
   let moveOrderLossXpPerHour = 0;
   let moveOrderLossPct = 0;
+  let leadActualMoveOrderSummary: string | undefined;
   if (movesOut && simFull.trainerXpPerHour > 0) {
     const actualOrd = extractLeadActualOrderNames(lead);
     if (actualOrd.length > 0) {
@@ -636,6 +674,7 @@ export function buildHuntAnalysis(
       if (simActual.trainerXpPerHour > 0 && simFull.trainerXpPerHour > simActual.trainerXpPerHour) {
         moveOrderLossXpPerHour = simFull.trainerXpPerHour - simActual.trainerXpPerHour;
         moveOrderLossPct = Math.round((moveOrderLossXpPerHour / simFull.trainerXpPerHour) * 1000) / 10;
+        leadActualMoveOrderSummary = formatActualMoveOrderSummary(lead, actualOrd);
       }
     }
   }
@@ -741,6 +780,7 @@ export function buildHuntAnalysis(
     bossKillRate: simFull.bossKillRate,
     moveOrderLossXpPerHour: moveOrderLossXpPerHour > 0 ? moveOrderLossXpPerHour : undefined,
     moveOrderLossPct: moveOrderLossPct > 0 ? moveOrderLossPct : undefined,
+    leadActualMoveOrderSummary,
     wildLevelRange: ch.niveis,
     levelDelta: liveHunt.calcLv - player.trainerLevel,
     synergy: evaluateTeamSynergies(fullParty, 0),
