@@ -1,10 +1,10 @@
 {
   "repo": "pqpStraafe/pokehunt-analyzer",
   "baseUrl": "https://pqpStraafe.github.io/pokehunt-analyzer",
-  "minBridgeVersion": "4.2.3",
+  "minBridgeVersion": "4.2.7",
   "changelog": [
-    "Clareza total no XP/h com golpes fora da regra (v4.2.6): mostra 'Com seus golpes atuais: ≈ X/h' logo abaixo do XP máximo, ajusta 'vs modelo' e a calibração de mapa pra usar sua barra real de golpes e não diz mais 'Tudo certo no jogo!' quando ainda falta configurar a regra dos golpes!",
-    "Regras de Golpes ao Vivo corrigidas (v4.2.5): reconhece 'Selvagens na tela = 1', '≤ 1' e '< 2', atualiza instantaneamente `og` e `gr` (time e PC) e mostra 'Lido no jogo agora' no aviso!",
-    "Conexão Ao Vivo blindada + Modo Dividido Real (Split-Screen) + Spawns (`S2C 42`) e Golpes (`as(e)`) exatos — 100% grátis e somente leitura!"
+    "Sincronização Ao Vivo 100% blindada (v4.2.7): remove filtro rígido de URL do WebSocket (funciona em todos os mundos/shards do PokéHunt!), adiciona observador passivo secundário em `WebSocket.prototype.onmessage`, suporte a `Blob`/zlib/8MB, versão nova do bridge substitui automaticamente scripts antigos (corrige conflito Extensão + Tampermonkey!), corrige resposta perdida antes de `iframe.load` e mostra diagnóstico exato caso ainda não tenha sincronizado!",
+    "Clareza total no XP/h com golpes fora da regra (v4.2.6): mostra 'Com seus golpes atuais: ≈ X/h' logo abaixo do XP máximo, alinha `vs modelo` e a calibração de mapa à sua barra real de golpes!",
+    "Regras de Golpes ao Vivo (`Selvagens na tela = 1` / `≤ 1` / `< 2`), Modo Dividido Real (Split-Screen) e 100% grátis e somente leitura!"
   ]
 }

@@ -91,6 +91,7 @@ const headerLines = [
   `// @version      ${version}`,
   "// @description  Analisador ao vivo 100% somente leitura (sem automação) para PokéHunt (pokehunt.com.br): melhor caçada, Nota 0-10 + Radar, Tier List por Nível, 300 lutas em Ginásios, dicas de Poções/Pokébolas e Mercado.",
   "// @match        https://pokehunt.com.br/*",
+  "// @match        https://*.pokehunt.com.br/*",
   "// @run-at       document-start",
   "// @grant        none",
   ...(userscriptUrl ? [`// @updateURL    ${userscriptUrl}`, `// @downloadURL  ${userscriptUrl}`] : []),

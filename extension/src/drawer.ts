@@ -468,6 +468,9 @@ function mountDrawer(): void {
       if (!isAllowedUiMessage(ev.source, ev.origin, iframe?.contentWindow, expectedAppOrigin)) {
         return;
       }
+      // React inside the iframe is already live — never drop postToIframe replies while waiting for window.load!
+      iframeLoaded = true;
+      fallbackClose.style.display = "none";
 
       if (d.command?.kind === "close-drawer") {
         setDrawer(false);

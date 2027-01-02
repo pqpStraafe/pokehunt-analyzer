@@ -276,6 +276,7 @@ export function App() {
 
   const dayTypes = useMemo(() => getDayTypes(), []);
   const [toast, setToast] = useState<{ msg: string; ok: boolean } | null>(null);
+  const [lastSyncDiag, setLastSyncDiag] = useState<string | null>(null);
   const [updateInfo, setUpdateInfo] = useState<UpdateCheckResult | null>(null);
   const [updateDismissed, setUpdateDismissed] = useState(false);
   const [recentLevelUps, setRecentLevelUps] = useState<Record<number, LiveLevelUpInfo>>({});
@@ -552,7 +553,9 @@ export function App() {
     let tries = 0;
     const retry = () => {
       if (playerRef.current.source !== "demo") return;
-      sendLiveCommand({ kind: "request-snapshot" });
+      sendLiveCommand({ kind: "request-snapshot" }).then((res) => {
+        if (!res.ok && res.message) setLastSyncDiag(res.message);
+      });
     };
     const timer = window.setInterval(() => {
       tries++;
@@ -1160,18 +1163,24 @@ export function App() {
               </strong>{" "}
               <span className="opacity-90">
                 Os Pokémon abaixo (Arcanine, Gyarados, Exeggutor…) são apenas de demonstração. Se
-                você atualizou a extensão ou o jogo já estava aberto, dê <strong>F5 na aba do PokéHunt</strong>{" "}
+                você atualizou a extensão ou o jogo já estava aberto, dê <strong>Ctrl+F5 na aba do PokéHunt</strong>{" "}
                 para ler seus Pokémon reais.
               </span>
+              {lastSyncDiag && (
+                <div className="mt-1 font-mono text-[10px] font-semibold text-amber-900/90">
+                  Diagnóstico: {lastSyncDiag}
+                </div>
+              )}
             </div>
             <button
               type="button"
               onClick={async () => {
                 const res = await sendLiveCommand({ kind: "request-snapshot" });
+                if (!res.ok && res.message) setLastSyncDiag(res.message);
                 showToast(
                   res.ok
                     ? "Sincronizando sua conta..."
-                    : "Aba conectada antes da extensão — dê F5 no PokéHunt para sincronizar!",
+                    : res.message || "Aba conectada antes da extensão — dê Ctrl+F5 no PokéHunt para sincronizar!",
                   res.ok
                 );
               }}

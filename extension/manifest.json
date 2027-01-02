@@ -5,13 +5,13 @@
   "description": "Analisador ao vivo 100% somente leitura (dicas e simulador, sem automação) para PokéHunt (pokehunt.com.br): melhor caçada, Nota 0–10 + Radar, Tier List por Nível, 300 lutas em Ginásios e Mercado.",
   "content_scripts": [
     {
-      "matches": ["https://pokehunt.com.br/*"],
+      "matches": ["https://pokehunt.com.br/*", "https://*.pokehunt.com.br/*"],
       "js": ["bridge.js"],
       "world": "MAIN",
       "run_at": "document_start"
     },
     {
-      "matches": ["https://pokehunt.com.br/*"],
+      "matches": ["https://pokehunt.com.br/*", "https://*.pokehunt.com.br/*"],
       "js": ["content.js"],
       "world": "ISOLATED",
       "run_at": "document_idle"
@@ -20,7 +20,7 @@
   "web_accessible_resources": [
     {
       "resources": ["app/*"],
-      "matches": ["https://pokehunt.com.br/*"]
+      "matches": ["https://pokehunt.com.br/*", "https://*.pokehunt.com.br/*"]
     }
   ]
 }

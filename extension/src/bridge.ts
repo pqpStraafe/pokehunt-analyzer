@@ -1,9 +1,22 @@
-import { inflateSync } from "fflate";
+import { decompressSync, inflateSync } from "fflate";
+
+const BRIDGE_VERSION = "4.2.7";
+const BRIDGE_VERSION_NUM = 40207;
 
 // Exact PokéHunt /game-socket wire codec extracted from pokehunt.com.br/chunk-XLZQAJNT.js
 const XOR_MAGIC = 1213550164;
 const FLAG_COMPRESSED = 1;
 const FLAG_BATCH = 2;
+
+const diag = {
+  wsSeen: 0,
+  wsHosts: [] as string[],
+  frames: 0,
+  decoded: 0,
+  pokeStates: 0,
+  playerStats: 0,
+  lastErr: "",
+};
 
 const S2C: Record<number, string> = {
   9: "bestiary-progress",
@@ -158,11 +171,19 @@ function decodeUnwrapped(frame: { flags: number; body: Uint8Array }): Record<str
   if ((frame.flags & ~FLAG_COMPRESSED) !== 0) return null;
   let body = frame.body;
   if ((frame.flags & FLAG_COMPRESSED) !== 0) {
-    if (body.length > 2_000_000) return null;
+    if (body.length > 8_000_000) {
+      diag.lastErr = `Pacote comprimido acima de 8MB (${body.length}B)`;
+      return null;
+    }
     try {
       body = inflateSync(body);
     } catch {
-      return null;
+      try {
+        body = decompressSync(body);
+      } catch (err) {
+        diag.lastErr = `Inflate: ${String(err).slice(0, 80)}`;
+        return null;
+      }
     }
   }
   const fastCode = fastCheckCode(body);
@@ -330,7 +351,9 @@ function computeUrgentFingerprint(): string {
     ? ps!.party
         .map(
           (m) =>
-            `${m.uid}:${m.sp}:${m.lv}:${m.fu ?? 0}:${m.rf ?? 0}:${(m.og ?? []).join(".")}:${JSON.stringify(m.gr ?? [])}`
+            m
+              ? `${m.uid}:${m.sp}:${m.lv}:${m.fu ?? 0}:${m.rf ?? 0}:${Array.isArray(m.og) ? m.og.join(".") : ""}:${JSON.stringify(m.gr ?? [])}`
+              : ""
         )
         .join(",")
     : "";
@@ -338,6 +361,7 @@ function computeUrgentFingerprint(): string {
   let boxHash = boxArr.length * 31;
   for (let i = 0; i < boxArr.length; i++) {
     const m = boxArr[i];
+    if (!m) continue;
     boxHash =
       (boxHash * 33 +
         (m.uid ?? 0) +
@@ -346,8 +370,8 @@ function computeUrgentFingerprint(): string {
         (m.fu ?? 0) * 19 +
         (m.rf ?? 0) * 37 +
         (m.fv ? 101 : 0) +
-        (m.og?.length ? hashString(m.og.join(".")) : 0) +
-        (m.gr?.length ? hashString(JSON.stringify(m.gr)) : 0)) |
+        (Array.isArray(m.og) && m.og.length ? hashString(m.og.join(".")) : 0) +
+        (Array.isArray(m.gr) && m.gr.length ? hashString(JSON.stringify(m.gr)) : 0)) |
       0;
   }
   const premiumPct = (store.playerStats?.premiumBonusPercent as number | undefined) ?? 0;
@@ -1247,6 +1271,7 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
     }
 
     if (m.type === "poke-state" && m.state && typeof m.state === "object") {
+      diag.pokeStates++;
       const incoming = m.state as Record<string, unknown>;
       const nextState: Record<string, unknown> = { ...(store.pokeState ?? {}), ...incoming };
       if (incoming.boxSame && store.pokeState && Array.isArray(store.pokeState.box)) {
@@ -1264,6 +1289,7 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
     } else if (m.type === "xp-scroll-state") {
       touched = true;
     } else if (m.type === "player-stats") {
+      diag.playerStats++;
       const nextLv = typeof m.level === "number" ? m.level : store.trainerLevel;
       const nextName = typeof m.name === "string" ? m.name : store.trainerName;
       const levelChanged = nextLv !== store.trainerLevel;
@@ -1426,34 +1452,90 @@ function handleDecodedMessages(msgs: Record<string, unknown>[]) {
   if (touched) scheduleBroadcastIfChanged(urgent);
 }
 
-// Prevent duplicate bridge installation when both Chrome Extension and Userscript are enabled
-const bridgeWin = window as unknown as { __POKEHUNT_ANALYZER_BRIDGE__?: boolean };
-const BRIDGE_ALREADY_ACTIVE = Boolean(bridgeWin.__POKEHUNT_ANALYZER_BRIDGE__);
+// Versioned bridge lock: newer bridge cleanly supersedes older/legacy bridges (fixes dual Extension + Tampermonkey conflicts!)
+const bridgeWin = window as unknown as {
+  __POKEHUNT_ANALYZER_BRIDGE__?: boolean;
+  __POKEHUNT_ANALYZER_BRIDGE_VER__?: number;
+  __POKEHUNT_ANALYZER_BRIDGE_CLEANUP__?: () => void;
+};
+const prevBridgeVer =
+  typeof bridgeWin.__POKEHUNT_ANALYZER_BRIDGE_VER__ === "number"
+    ? bridgeWin.__POKEHUNT_ANALYZER_BRIDGE_VER__
+    : 0;
+const BRIDGE_ALREADY_ACTIVE = prevBridgeVer >= BRIDGE_VERSION_NUM;
 if (!BRIDGE_ALREADY_ACTIVE) {
+  try {
+    bridgeWin.__POKEHUNT_ANALYZER_BRIDGE_CLEANUP__?.();
+  } catch {
+    // ignore
+  }
   bridgeWin.__POKEHUNT_ANALYZER_BRIDGE__ = true;
+  bridgeWin.__POKEHUNT_ANALYZER_BRIDGE_VER__ = BRIDGE_VERSION_NUM;
 }
 
-// 100% Passive Read-Only WebSocket observer: listens to S2C messages ONLY (never stores socket, never sends packets!)
+function formatSanitizedWsHost(rawUrl: unknown): string {
+  try {
+    const s = typeof rawUrl === "string" ? rawUrl : String(rawUrl ?? "");
+    const u = new URL(s, window.location?.href || "https://pokehunt.com.br/");
+    return `${u.host}${u.pathname}`;
+  } catch {
+    return "ws";
+  }
+}
+
+function processBinaryFrame(data: unknown) {
+  try {
+    diag.frames++;
+    const msgs = decodeServerPacket(data);
+    if (msgs.length > 0) {
+      diag.decoded += msgs.length;
+      handleDecodedMessages(msgs);
+    }
+  } catch (err) {
+    diag.lastErr = String(err).slice(0, 120);
+  }
+}
+
+function onPassiveWsMessage(ev: MessageEvent) {
+  const data = ev.data;
+  if (data instanceof ArrayBuffer || data instanceof Uint8Array) {
+    processBinaryFrame(data);
+  } else if (typeof Blob !== "undefined" && data instanceof Blob) {
+    data
+      .arrayBuffer()
+      .then((buf) => processBinaryFrame(buf))
+      .catch(() => {
+        // ignore
+      });
+  }
+}
+
+const observedSockets = new WeakSet<object>();
+
+function attachPassiveWsListener(ws: unknown, rawUrl?: unknown) {
+  if (!ws || typeof ws !== "object") return;
+  if (observedSockets.has(ws)) return;
+  observedSockets.add(ws);
+  diag.wsSeen++;
+  const host = formatSanitizedWsHost(rawUrl ?? (ws as { url?: string }).url);
+  if (host && !diag.wsHosts.includes(host) && diag.wsHosts.length < 4) {
+    diag.wsHosts.push(host);
+  }
+  try {
+    (ws as WebSocket).addEventListener("message", onPassiveWsMessage);
+  } catch (err) {
+    diag.lastErr = String(err).slice(0, 120);
+  }
+}
+
+// 100% Passive Read-Only WebSocket observer: observes EVERY WebSocket on pokehunt.com.br regardless of shard URL!
+// (Never stores socket references, never calls send(), decodeServerPacket validates XOR_MAGIC + S2C opcodes.)
 const NativeWS = window.WebSocket;
 const WebSocketProxy = new Proxy(NativeWS, {
   construct(target, args: [string | URL, (string | string[])?]) {
     const ws = args.length > 1 && args[1] !== undefined ? new target(args[0], args[1]) : new target(args[0]);
     try {
-      const urlStr = typeof args[0] === "string" ? args[0] : String(args[0] ?? "");
-      if (
-        urlStr.includes("/game-socket") ||
-        urlStr.includes("pokehunt.com.br") ||
-        urlStr.startsWith("/")
-      ) {
-        ws.addEventListener("message", (ev: MessageEvent) => {
-          try {
-            const msgs = decodeServerPacket(ev.data);
-            if (msgs.length > 0) handleDecodedMessages(msgs);
-          } catch {
-            // Never disrupt game socket handling
-          }
-        });
-      }
+      attachPassiveWsListener(ws, args[0]);
     } catch {
       // Never block socket creation
     }
@@ -1463,6 +1545,26 @@ const WebSocketProxy = new Proxy(NativeWS, {
 
 if (!BRIDGE_ALREADY_ACTIVE) {
   window.WebSocket = WebSocketProxy;
+  // Secondary passive fallback: also attach when page assigns `ws.onmessage = ...` (catches sockets created via cached WebSocket refs)
+  try {
+    const wsProto = NativeWS?.prototype;
+    const origDesc = wsProto ? Object.getOwnPropertyDescriptor(wsProto, "onmessage") : undefined;
+    if (wsProto && origDesc && origDesc.get && origDesc.set && origDesc.configurable) {
+      Object.defineProperty(wsProto, "onmessage", {
+        configurable: true,
+        enumerable: origDesc.enumerable,
+        get() {
+          return origDesc.get!.call(this);
+        },
+        set(fn) {
+          attachPassiveWsListener(this);
+          return origDesc.set!.call(this, fn);
+        },
+      });
+    }
+  } catch {
+    // Optional secondary fallback; constructor Proxy remains primary
+  }
 }
 
 const wait = (ms: number) => new Promise((r) => setTimeout(r, ms));
@@ -1567,7 +1669,17 @@ function setDomPollActive(active: boolean) {
   }, 2000);
 }
 
-if (!BRIDGE_ALREADY_ACTIVE) window.addEventListener("message", async (ev: MessageEvent) => {
+function buildSyncDiagMessage(): string {
+  if (diag.wsSeen === 0) {
+    return `Bridge v${BRIDGE_VERSION}: 0 WebSockets capturados — a aba já estava conectada antes da extensão (ou outro script antigo está ativo). Dê Ctrl+F5 no PokéHunt!`;
+  }
+  if (diag.frames === 0) {
+    return `Bridge v${BRIDGE_VERSION}: ${diag.wsSeen} WS (${diag.wsHosts.join(", ")}) sem pacotes ainda — aguarde logar ou dê F5.`;
+  }
+  return `Bridge v${BRIDGE_VERSION}: ${diag.wsSeen} WS (${diag.wsHosts.join(", ")}), ${diag.frames} frames, ${diag.decoded} msgs, ${diag.pokeStates} poke-state${diag.lastErr ? ` · erro: ${diag.lastErr}` : ""} — troque de mapa ou dê F5.`;
+}
+
+const onCmdMessage = async (ev: MessageEvent) => {
   if (ev.source !== window || ev.data?.channel !== "pokehunt-analyzer-cmd") return;
   const { reqId, command } = ev.data;
 
@@ -1582,16 +1694,27 @@ if (!BRIDGE_ALREADY_ACTIVE) window.addEventListener("message", async (ev: Messag
     store.drawerOpen = Boolean(command.open);
     setDomPollActive(store.drawerOpen);
     if (store.drawerOpen) {
-      emitSnapshotNow();
-      flushAllMetaIfOpen();
+      try {
+        emitSnapshotNow();
+        flushAllMetaIfOpen();
+      } catch (err) {
+        diag.lastErr = String(err).slice(0, 120);
+      }
     }
     return;
   }
 
   if (command?.kind === "request-snapshot") {
-    emitSnapshotNow();
-    flushAllMetaIfOpen();
-    reply(Boolean(store.pokeState), store.pokeState ? "Sincronizado (modo leitura)." : "Aguardando login no jogo.");
+    try {
+      emitSnapshotNow();
+      flushAllMetaIfOpen();
+    } catch (err) {
+      diag.lastErr = String(err).slice(0, 120);
+    }
+    reply(
+      Boolean(store.pokeState),
+      store.pokeState ? "Sincronizado (modo leitura)." : buildSyncDiagMessage()
+    );
     return;
   }
 
@@ -1608,4 +1731,12 @@ if (!BRIDGE_ALREADY_ACTIVE) window.addEventListener("message", async (ev: Messag
 
   // Strictly read-only: reject any write or WebSocket command without touching the game socket!
   reply(false, "Modo somente leitura: ações automáticas no jogo estão desativadas.");
-});
+};
+
+if (!BRIDGE_ALREADY_ACTIVE) {
+  window.addEventListener("message", onCmdMessage);
+  bridgeWin.__POKEHUNT_ANALYZER_BRIDGE_CLEANUP__ = () => {
+    window.removeEventListener("message", onCmdMessage);
+    setDomPollActive(false);
+  };
+}
